@@ -24,6 +24,23 @@ interface AuthedRequest extends Request {
   token?: TokenPayload;
 }
 
+/**
+ * Escapes text that is interpolated into the inline HTML pages below.
+ *
+ * The `/pair` page echoes `?host=` straight back, so a crafted link
+ * (`/pair?code=123456&host="><script>...`) used to execute script on the hub's
+ * own origin. Nothing in these pages is trusted input: the pairing code is
+ * digits-only today, but escaping keeps that true if the format ever changes.
+ */
+function esc(value: unknown): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function createApp(store: Store, pairing: PairingService, opts: HttpOptions, log: Logger): express.Express {
   const app = express();
   app.disable('x-powered-by');
@@ -53,6 +70,19 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
       }
     }
     req.token = payload;
+    next();
+  };
+
+  /**
+   * Desktop-only endpoints. A paired phone holds a valid token for the same
+   * local account, so `requireAuth` alone lets the phone mint pairing codes for
+   * extra devices and unpair other devices — powers only the PC should have.
+   */
+  const requireDesktop = (req: AuthedRequest, res: Response, next: NextFunction) => {
+    if (req.token?.role !== 'desktop') {
+      res.status(403).json({ error: 'desktop_only', message: 'This action is reserved for the desktop app' });
+      return;
+    }
     next();
   };
 
@@ -107,7 +137,7 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
 
   /* --------------------------------- pairing -------------------------------- */
 
-  app.get('/api/pair/code', requireAuth, (req: AuthedRequest, res) => {
+  app.get('/api/pair/code', requireAuth, requireDesktop, (req: AuthedRequest, res) => {
     const { code, expiresAt } = pairing.issue(req.token!.sub);
     const host = req.headers.host ?? `localhost:${opts.port}`;
     const base = host.includes(':') ? host : `${host}:${opts.port}`;
@@ -158,11 +188,11 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
     res.json(body);
   });
 
-  app.get('/api/devices', requireAuth, (req: AuthedRequest, res) => {
+  app.get('/api/devices', requireAuth, requireDesktop, (req: AuthedRequest, res) => {
     res.json({ devices: store.listDevices(req.token!.sub) });
   });
 
-  app.delete('/api/devices/:id', requireAuth, (req: AuthedRequest, res) => {
+  app.delete('/api/devices/:id', requireAuth, requireDesktop, (req: AuthedRequest, res) => {
     const device = store.getDevice(req.params.id);
     if (!device || device.accountId !== req.token!.sub) {
       res.status(404).json({ error: 'not_found' });
@@ -190,22 +220,22 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
     const appLink = `phonebridge://pair?host=${encodeURIComponent(host.split(':')[0])}&port=${opts.port}&code=${code}`;
     res.type('html').send(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>配对 ${opts.appName}</title>
+<title>配对 ${esc(opts.appName)}</title>
 <style>
- body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f1115;color:#e7e9ee;margin:0;padding:28px;line-height:1.7;text-align:center}
- h1{font-size:20px;margin:0 0 6px} .sub{color:#8b93a7;font-size:13px;margin-bottom:22px}
- .code{font-family:ui-monospace,Consolas,monospace;font-size:40px;letter-spacing:8px;font-weight:700;color:#60a5fa;
-       background:rgba(59,130,246,.1);border:1px dashed rgba(59,130,246,.4);border-radius:14px;padding:18px 10px;margin:0 auto 20px;max-width:340px}
- .btn{display:inline-block;background:#3b82f6;color:#fff;text-decoration:none;padding:13px 26px;border-radius:12px;font-weight:600;font-size:15px}
- .tip{color:#8b93a7;font-size:12.5px;margin-top:18px}
- code{background:#1b1f29;padding:2px 6px;border-radius:6px}
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0a0a0b;color:#f4f4f5;margin:0;padding:28px;line-height:1.7;text-align:center}
+ h1{font-size:20px;margin:0 0 6px} .sub{color:#8a8a92;font-size:13px;margin-bottom:22px}
+ .code{font-family:ui-monospace,Consolas,monospace;font-size:40px;letter-spacing:8px;font-weight:700;color:#fff;
+       background:#000;border:1px dashed #3c3c43;border-radius:14px;padding:18px 10px;margin:0 auto 20px;max-width:340px}
+ .btn{display:inline-block;background:#fff;color:#0a0a0b;text-decoration:none;padding:13px 26px;border-radius:12px;font-weight:600;font-size:15px}
+ .tip{color:#8a8a92;font-size:12.5px;margin-top:18px}
+ code{background:#1c1c1f;padding:2px 6px;border-radius:6px;border:1px solid #2a2a2e}
 </style></head>
 <body>
-<h1>${opts.appName} 配对</h1>
+<h1>${esc(opts.appName)} 配对</h1>
 <div class="sub">手机与电脑需连同一个 Wi-Fi</div>
-<div class="code">${code || '------'}</div>
-<p><a class="btn" href="${appLink}">打开 App 并自动填入</a></p>
-<p class="tip">没有自动跳转？在 App 里手动输入地址 <code>${host}</code> 和上面的配对码。<br>
+<div class="code">${esc(code || '------')}</div>
+<p><a class="btn" href="${esc(appLink)}">打开 App 并自动填入</a></p>
+<p class="tip">没有自动跳转？在 App 里手动输入地址 <code>${esc(host)}</code> 和上面的配对码。<br>
 配对码 5 分钟内有效，只能用一次。</p>
 <script>setTimeout(function(){location.href=${JSON.stringify(appLink)}},900)</script>
 </body></html>`);
@@ -225,11 +255,11 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.appName}</title>
 <style>
- body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f1115;color:#e7e9ee;margin:0;padding:32px;line-height:1.7}
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0a0a0b;color:#f4f4f5;margin:0;padding:32px;line-height:1.7}
  main{max-width:640px;margin:0 auto}
- h1{font-size:22px;margin:0 0 4px} .sub{color:#8b93a7;font-size:13px;margin-bottom:24px}
- code{background:#1b1f29;padding:2px 6px;border-radius:6px;font-size:13px}
- .btn{display:inline-block;background:#3b82f6;color:#fff;text-decoration:none;padding:10px 18px;border-radius:10px;margin-top:8px}
+ h1{font-size:22px;margin:0 0 4px} .sub{color:#8a8a92;font-size:13px;margin-bottom:24px}
+ code{background:#1c1c1f;padding:2px 6px;border-radius:6px;font-size:13px;border:1px solid #2a2a2e}
+ .btn{display:inline-block;background:#fff;color:#0a0a0b;text-decoration:none;padding:10px 18px;border-radius:10px;margin-top:8px;font-weight:600}
  ol{padding-left:20px} li{margin:6px 0}
 </style></head>
 <body><main>

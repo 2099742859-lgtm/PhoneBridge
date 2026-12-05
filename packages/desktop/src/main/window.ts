@@ -15,7 +15,7 @@ export function createMainWindow(): BrowserWindow {
     height: 780,
     minWidth: 960,
     minHeight: 620,
-    backgroundColor: '#0f1115',
+    backgroundColor: '#000000',
     show: false,
     autoHideMenuBar: true,
     title: 'PhoneBridge',

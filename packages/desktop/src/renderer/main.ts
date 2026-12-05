@@ -1,4 +1,4 @@
-import type { AddressInfo, BridgeApi, DesktopSettings, DeviceInfo, DiagItem, PairCode } from '../shared/api';
+import type { AddressInfo, AppInfo, BridgeApi, DesktopSettings, DeviceInfo, DiagItem, PairCode } from '../shared/api';
 import { BridgeLink, type LinkState, type PeerLite } from './rtc';
 import { VirtualCamPump } from './vcam';
 
@@ -31,6 +31,7 @@ const els = {
   hubInfo: $('hubInfo'),
   updateBar: $<HTMLButtonElement>('updateBar'),
   updateText: $('updateText'),
+  btnCheckUpdate: $<HTMLButtonElement>('btnCheckUpdate'),
   video: $<HTMLVideoElement>('remoteVideo'),
   stageEmpty: $('stageEmpty'),
   hud: $('hud'),
@@ -62,12 +63,15 @@ const els = {
   btnZoomIn: $<HTMLButtonElement>('btnZoomIn'),
   btnZoomOut: $<HTMLButtonElement>('btnZoomOut'),
   btnZoomValue: $<HTMLButtonElement>('btnZoomValue'),
+  btnGoPair: $<HTMLButtonElement>('btnGoPair'),
+  btnPhoneMicMute: $<HTMLButtonElement>('btnPhoneMicMute'),
 };
 
 const state: {
   settings: DesktopSettings;
   pair: PairCode | null;
-  phoneConnected: boolean;
+  phoneConnected: boolean | null;
+  phoneMicMuted: boolean;
   facing: 'front' | 'back';
   torch: boolean;
   addresses: AddressInfo[];
@@ -84,7 +88,8 @@ const state: {
     pairHost: '',
   },
   pair: null,
-  phoneConnected: false,
+  phoneConnected: null,
+  phoneMicMuted: false,
   facing: 'front',
   torch: false,
   addresses: [],
@@ -118,6 +123,35 @@ function setBadge(el: HTMLElement, text: string, kind: 'on' | 'off' | 'warn'): v
 function setConnBadge(text: string, kind: 'on' | 'off' | 'warn'): void {
   setBadge(els.connBadge, text, kind);
   els.brandDot.classList.toggle('on', kind === 'on');
+}
+
+/* ----------------------------------- tabs ---------------------------------- */
+
+/**
+ * Four pages instead of one long column: the video gets the whole window, and
+ * pairing / settings / diagnostics are one click away. Everything stays on the
+ * same DOM, so switching tabs never tears down a stream or a peer connection.
+ */
+type TabName = 'live' | 'pair' | 'tune' | 'diag';
+
+let activeTab: TabName = 'pair';
+
+function setTab(name: TabName): void {
+  activeTab = name;
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.tab')) {
+    const on = btn.dataset.tab === name;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  }
+  for (const page of document.querySelectorAll<HTMLElement>('.page')) {
+    page.hidden = page.dataset.page !== name;
+  }
+}
+
+function bindTabs(): void {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.tab')) {
+    btn.onclick = () => setTab((btn.dataset.tab as TabName) ?? 'live');
+  }
 }
 
 /* ------------------------------------ zoom ---------------------------------- */
@@ -222,7 +256,7 @@ const link = new BridgeLink({
       setConnBadge('协商中', 'warn');
     } else if (s === 'failed') {
       setConnBadge('连接失败', 'off');
-      log('error', 'WebRTC 连接失败，请先点左侧「开始检查」');
+      log('error', 'WebRTC 连接失败，去「诊断」页点「开始检查」');
     } else {
       setConnBadge('等待手机', 'off');
     }
@@ -302,7 +336,11 @@ async function refreshAudioOutputs(): Promise<void> {
       els.micSink.appendChild(opt);
     }
     const cable = outputs.find((d) => /cable input/i.test(d.label));
-    els.micSink.value = previous || cable?.deviceId || outputs[0].deviceId;
+    // Only restore a saved sink if it still exists — device ids change when a
+    // driver is reinstalled, and assigning an unknown id silently empties the
+    // select, which then breaks the mic route with no visible reason.
+    const saved = outputs.find((d) => d.deviceId === previous);
+    els.micSink.value = saved?.deviceId ?? cable?.deviceId ?? outputs[0]!.deviceId;
   } catch (err) {
     log('warn', `枚举音频设备失败: ${(err as Error).message}`);
   }
@@ -340,6 +378,9 @@ function stopMicRoute(): void {
 }
 
 function setPhoneState(connected: boolean): void {
+  // `null` means "never evaluated yet", so the very first call still runs and
+  // disables the camera buttons. A plain `false` initial value would make the
+  // early return skip that work and leave every button clickable while idle.
   if (state.phoneConnected === connected) return;
   state.phoneConnected = connected;
   els.btnFront.disabled = !connected;
@@ -353,6 +394,9 @@ function setPhoneState(connected: boolean): void {
     stopMicRoute();
   }
   if (connected) {
+    // The phone just showed up: jump straight to the picture so the user does
+    // not have to hunt for it, but only if they were still on the pairing page.
+    if (activeTab === 'pair') setTab('live');
     void loadDevices();
     void refreshAudioOutputs();
     if (state.settings.pushSystemAudio) void enableAudio();
@@ -373,6 +417,11 @@ function handleData(msg: Record<string, unknown>): void {
     }
     case 'hello': {
       log('ok', `手机端已就绪：${String(msg.device ?? 'Android')} / v${String(msg.appVersion ?? '?')}`);
+      break;
+    }
+    case 'mic': {
+      // Keep the desktop button in sync when the phone mutates the mic itself.
+      setPhoneMicMuted(Boolean(msg.muted));
       break;
     }
     case 'capture': {
@@ -400,6 +449,12 @@ function handleData(msg: Record<string, unknown>): void {
     default:
       break;
   }
+}
+
+function setPhoneMicMuted(muted: boolean): void {
+  state.phoneMicMuted = muted;
+  els.btnPhoneMicMute.textContent = muted ? '取消手机静音' : '手机端静音';
+  els.btnPhoneMicMute.classList.toggle('active', muted);
 }
 
 async function enableAudio(): Promise<void> {
@@ -599,8 +654,41 @@ function bindUi(): void {
   };
   els.btnRefreshDevices.onclick = () => void loadDevices();
   els.btnDiag.onclick = () => void runDiag();
+  els.btnGoPair.onclick = () => setTab('pair');
+  // Manual update check. It used to run on every launch, which contradicted
+  // the app's "完全离线 / no outbound request" promise — now it only leaves the
+  // machine when the user asks.
+  els.btnCheckUpdate.onclick = async () => {
+    els.btnCheckUpdate.disabled = true;
+    try {
+      const result = await window.bridge.update.check();
+      if (result.available) {
+        els.updateText.textContent = `发现新版本 v${result.version}`;
+        els.updateBar.hidden = false;
+        log('ok', `发现新版本 v${result.version}，点右上角「去下载」更新`);
+      } else {
+        log('ok', `已是最新版本（v${result.version}）`);
+      }
+    } catch (err) {
+      log('warn', `检查更新失败：${(err as Error).message}`);
+    } finally {
+      els.btnCheckUpdate.disabled = false;
+    }
+  };
 
-  els.pushAudioAuto.onchange = () => void persist({ pushSystemAudio: els.pushAudioAuto.checked });
+  els.pushAudioAuto.onchange = () => {
+    const enabled = els.pushAudioAuto.checked;
+    // Tell the link *before* the next session is built: the offer only carries
+    // the "PC sound" m-line when this is on, so a session started with it off
+    // no longer grabs a screen-audio capture it will never use.
+    link.setWantAudio(enabled);
+    void persist({ pushSystemAudio: enabled });
+    if (!enabled) {
+      void link.setAudioEnabled(false).then(() => setBadge(els.audioBadge, '未推送', 'off'));
+    } else if (state.phoneConnected) {
+      void enableAudio();
+    }
+  };
 
   els.btnFront.onclick = () => link.sendControl('camera.facing', 'front');
   els.btnBack.onclick = () => link.sendControl('camera.facing', 'back');
@@ -641,6 +729,16 @@ function bindUi(): void {
     stopMicRoute();
   };
   els.btnMicRefresh.onclick = () => void refreshAudioOutputs();
+  els.btnPhoneMicMute.onclick = () => {
+    if (!state.phoneConnected) {
+      log('warn', '手机还没连上，先配对再静音');
+      return;
+    }
+    const next = !state.phoneMicMuted;
+    setPhoneMicMuted(next);
+    link.sendControl('mic.mute', next);
+    log('info', next ? '已让手机端麦克风静音' : '已取消手机端静音');
+  };
   els.micAuto.onchange = async () => {
     if (!els.micAuto.checked) {
       await persist({ micBridge: false });
@@ -729,8 +827,20 @@ function snapshot(): void {
 async function main(): Promise<void> {
   bindUi();
   bindZoom();
+  bindTabs();
+  setTab('pair');
 
-  const info = await window.bridge.info();
+  // `info()` is the first IPC round-trip; if it throws, nothing below runs and
+  // the window would sit empty with no explanation, so surface it and bail.
+  let info: AppInfo;
+  try {
+    info = await window.bridge.info();
+  } catch (err) {
+    log('error', `无法读取本机信息：${(err as Error).message}`);
+    els.pairTtl.textContent = '启动失败';
+    setConnBadge('启动失败', 'off');
+    return;
+  }
   state.addresses = info.addresses;
   els.hubInfo.textContent = `${info.localAddress}:${info.port}`;
   renderAddresses(info.addresses, info.localAddress);
@@ -750,13 +860,24 @@ async function main(): Promise<void> {
   currentZoom = await window.bridge.window.getZoom();
   paintZoom(currentZoom);
 
-  // No sign-in: the hub always hands out the local account.
-  const session = await window.bridge.auth.ensure();
+  // No sign-in: the hub always hands out the local account, and the main
+  // process re-mints the session if the saved token is stale.
+  let session: { token: string | null };
+  try {
+    session = await window.bridge.auth.ensure();
+  } catch (err) {
+    log('error', `无法创建本地会话：${(err as Error).message}`);
+    els.pairTtl.textContent = '会话失败';
+    setConnBadge('会话失败', 'off');
+    return;
+  }
   if (!session.token) {
     log('error', '无法创建本地会话，中枢可能没有启动');
+    els.pairTtl.textContent = '会话失败';
     return;
   }
 
+  link.setWantAudio(state.settings.pushSystemAudio);
   link.connect(info.port, session.token);
   await refreshPairCode(state.settings.pairHost || info.localAddress);
   await loadDevices();
@@ -770,15 +891,6 @@ async function main(): Promise<void> {
 
   // Run the self-check once so problems are visible immediately.
   void runDiag();
-
-  // Update check — silent when offline, the app keeps working without it.
-  void window.bridge.update.check().then((u) => {
-    if (u.available) {
-      els.updateText.textContent = `发现新版本 v${u.version}`;
-      els.updateBar.hidden = false;
-      log('ok', `发现新版本 v${u.version}，点左下角「去下载」更新`);
-    }
-  });
 }
 
 void main();

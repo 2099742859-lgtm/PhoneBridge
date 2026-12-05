@@ -88,6 +88,8 @@ class WebRtcClient(
          * the phone cannot honour.
          */
         fun onCaptureConfig(width: Int, height: Int, fps: Int, limited: Boolean) {}
+        /** The data channel just became usable — queued state can be flushed. */
+        fun onDataChannelReady() {}
         fun onError(message: String)
     }
 
@@ -129,7 +131,11 @@ class WebRtcClient(
 
     init {
         initializeFactory(context)
-        val encoder = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+        // Intel VP8 acceleration stays on, but H.264 High profile is off on
+        // purpose: many phone SoCs only expose Baseline in hardware and fall
+        // back to software for High, which is the exact opposite of low latency.
+        // Baseline hardware encode is what the desktop offer asks for first.
+        val encoder = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, false)
         val decoder = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
         factory = PeerConnectionFactory.builder()
             .setOptions(PeerConnectionFactory.Options())
@@ -142,29 +148,45 @@ class WebRtcClient(
     /* ------------------------------- peer connection ------------------------ */
 
     fun handleOffer(sdp: String, type: String, onAnswer: (String) -> Unit) {
-        ensurePeerConnection()
+        try {
+            ensurePeerConnection()
+        } catch (err: Throwable) {
+            listener.onError("无法创建 PeerConnection：${err.message}")
+            return
+        }
         val pc = peerConnection ?: return
         ensureLocalMedia()
 
         val remote = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
-        pc.setRemoteDescription(SimpleSdpObserver("setRemote"), remote)
-        attachLocalTracks()
-
-        pc.createAnswer(object : SimpleSdpObserver("createAnswer") {
-            override fun onCreateSuccess(desc: SessionDescription) {
-                pc.setLocalDescription(object : SimpleSdpObserver("setLocal") {
-                    override fun onSetSuccess() {
-                        // Encodings only exist once the answer is applied.
-                        applyVideoBitrate()
+        // setRemoteDescription is asynchronous. Reading `pc.transceivers` before
+        // it completes returns the pre-offer list, so attaching the camera/mic
+        // there falls through to `pc.addTrack()` — which appends m-lines that an
+        // answer is not allowed to carry. Do the attach and the answer from the
+        // callback instead, so the offer's transceivers are always in place.
+        pc.setRemoteDescription(object : SimpleSdpObserver("setRemote") {
+            override fun onSetSuccess() {
+                attachLocalTracks()
+                pc.createAnswer(object : SimpleSdpObserver("createAnswer") {
+                    override fun onCreateSuccess(desc: SessionDescription) {
+                        pc.setLocalDescription(object : SimpleSdpObserver("setLocal") {
+                            override fun onSetSuccess() {
+                                // Encodings only exist once the answer is applied.
+                                applyVideoBitrate()
+                            }
+                        }, desc)
+                        onAnswer(desc.description)
                     }
-                }, desc)
-                onAnswer(desc.description)
+
+                    override fun onCreateFailure(error: String?) {
+                        listener.onError("createAnswer 失败：$error")
+                    }
+                }, MediaConstraints())
             }
 
-            override fun onCreateFailure(error: String?) {
-                listener.onError("createAnswer 失败：$error")
+            override fun onSetFailure(error: String?) {
+                listener.onError("应用远端 SDP 失败：$error")
             }
-        }, MediaConstraints())
+        }, remote)
     }
 
     fun addIceCandidate(sdpMid: String?, sdpMLineIndex: Int, candidate: String) {
@@ -310,8 +332,18 @@ class WebRtcClient(
 
         this.effectiveWidth = capW
         this.effectiveHeight = capH
-        newCapturer.initialize(helper, context, source.capturerObserver)
-        newCapturer.startCapture(capW, capH, capFps)
+        // initialize() throws when the camera is busy (another app grabbed it)
+        // or the session is already in use, and startCapture() throws on an
+        // unsupported size. Both used to propagate out of a signaling callback
+        // and take the whole app down.
+        try {
+            newCapturer.initialize(helper, context, source.capturerObserver)
+            newCapturer.startCapture(capW, capH, capFps)
+        } catch (err: Throwable) {
+            runCatching { newCapturer.dispose() }
+            listener.onError("打开摄像头失败：${err.message ?: err.javaClass.simpleName}")
+            return
+        }
         capturer = newCapturer
         this.facing = facingName
         Log.d(TAG, "capturing $facingName at ${capW}x${capH}@$capFps (preset=${quality.label} limited=$limited)")
@@ -341,10 +373,10 @@ class WebRtcClient(
                 encoding.maxBitrateBps = tier.maxBitrateBps
                 encoding.maxFramerate = tier.fps
             }
-            // Resolution first: on a LAN there is bandwidth to spare, so under
-            // momentary CPU pressure keep the picture sharp and drop fps
-            // instead of going soft.
-            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            // Latency first: keep the framerate and let resolution drop under
+            // CPU/bandwidth pressure. MAINTAIN_RESOLUTION would instead queue
+            // frames to keep the picture sharp, which is felt as lag.
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             val applied = sender.setParameters(params)
             Log.d(TAG, "bitrate ${tier.label} ${tier.minBitrateBps}..${tier.maxBitrateBps} applied=$applied")
         }.onFailure { Log.w(TAG, "applyVideoBitrate: ${it.message}") }
@@ -427,6 +459,7 @@ class WebRtcClient(
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
             override fun onStateChange() {
                 Log.d(TAG, "data channel state=${channel.state()}")
+                if (channel.state() == DataChannel.State.OPEN) listener.onDataChannelReady()
             }
 
             override fun onMessage(buffer: DataChannel.Buffer) {

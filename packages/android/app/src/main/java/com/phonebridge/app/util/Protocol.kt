@@ -43,16 +43,15 @@ object Protocol {
         .put("action", action)
         .put("value", value ?: JSONObject.NULL)
 
-    fun stt(text: String, final: Boolean, lang: String): JSONObject = JSONObject()
-        .put("type", "stt")
-        .put("text", text)
-        .put("final", final)
-        .put("lang", lang)
-
     fun cameraState(facing: String, torch: Boolean): JSONObject = JSONObject()
         .put("type", "camera")
         .put("facing", facing)
         .put("torch", torch)
+
+    /** Mirrors the mic mute state so both ends show the same thing. */
+    fun micState(muted: Boolean): JSONObject = JSONObject()
+        .put("type", "mic")
+        .put("muted", muted)
 
     /**
      * Tells the desktop what the phone is really capturing, so the HUD can show

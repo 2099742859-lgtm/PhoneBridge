@@ -11,136 +11,203 @@
   </head>
   <body>
     <div id="app">
-      <aside class="sidebar">
+      <header class="appbar">
         <div class="brand">
           <span class="dot" id="brandDot"></span>
-          <span>PhoneBridge</span>
+          <span class="brand-name">PhoneBridge</span>
           <span class="tag" id="offlineTag">离线</span>
         </div>
 
-        <section class="panel">
-          <h3>配对手机 <span class="muted small" id="pairTtl"></span></h3>
-          <div class="pair">
-            <div class="code" id="pairCode">------</div>
-            <img class="qr" id="pairQr" alt="配对二维码" />
-          </div>
-          <div class="addr-row">
-            <select id="pairHost" title="手机能连上的网卡地址"></select>
-            <button class="ghost small" id="btnCopyUrl" title="复制地址">复制</button>
-          </div>
-          <button class="primary wide" id="btnNewCode">生成新配对码</button>
-        </section>
+        <nav class="tabs" role="tablist" aria-label="功能分页">
+          <button class="tab" role="tab" data-tab="live" id="tabLive">画面</button>
+          <button class="tab" role="tab" data-tab="pair" id="tabPair">配对</button>
+          <button class="tab" role="tab" data-tab="tune" id="tabTune">设置</button>
+          <button class="tab" role="tab" data-tab="diag" id="tabDiag">诊断</button>
+        </nav>
 
-        <section class="panel">
-          <h3>
-            已配对设备
-            <button class="ghost small" id="btnRefreshDevices">刷新</button>
-          </h3>
-          <ul class="devices" id="devices"></ul>
-        </section>
-
-        <section class="panel">
-          <h3>
-            连接自检
-            <button class="ghost small" id="btnDiag">开始检查</button>
-          </h3>
-          <ul class="diag" id="diagList">
-            <li class="muted small">连不上时点这里，逐项检查地址、防火墙、虚拟摄像头。</li>
-          </ul>
-        </section>
-
-        <div class="foot">
+        <div class="appbar-right">
           <span class="badge off" id="connBadge">未连接</span>
-          <span class="muted small" id="hubInfo"></span>
+          <span class="muted small hub" id="hubInfo"></span>
+          <button class="update-chip" id="updateBar" hidden>
+            <span id="updateText">发现新版本</span>
+            <b>去下载</b>
+          </button>
         </div>
-        <button class="update" id="updateBar" hidden>
-          <span id="updateText">发现新版本</span>
-          <b>去下载</b>
-        </button>
-      </aside>
+      </header>
 
       <main class="main">
-        <section class="stage">
-          <video id="remoteVideo" autoplay playsinline></video>
-          <div class="placeholder" id="stageEmpty">
-            <strong>等待手机连接</strong>
-            <span class="muted small">手机 App 输入左侧配对码，或直接扫码</span>
-          </div>
-          <div class="hud" id="hud"></div>
-          <div class="toolbar">
-            <select id="qualitySelect" title="画质档位（默认请求镜头最高分辨率）">
-              <option value="SD">480p</option>
-              <option value="HD">720p</option>
-              <option value="FHD">1080p</option>
-              <option value="QHD">2K</option>
-              <option value="UHD" selected>4K</option>
-            </select>
-            <button id="btnFront" title="切换到前置摄像头">前摄</button>
-            <button id="btnBack" title="切换到后置摄像头">后摄</button>
-            <button id="btnTorch" title="开关手电筒">手电筒</button>
-            <button id="btnMirror" title="水平镜像">镜像</button>
-            <button id="btnSnapshot" title="保存当前画面">截图</button>
-            <button id="btnFullscreen" title="全屏">全屏</button>
+        <!-- ============================ 画面 ============================ -->
+        <section class="page page-live" data-page="live">
+          <div class="stage">
+            <video id="remoteVideo" autoplay playsinline></video>
+
+            <div class="placeholder" id="stageEmpty">
+              <strong>等待手机连接</strong>
+              <span class="muted small">手机 App 输入配对码，或直接扫码</span>
+              <button class="primary" id="btnGoPair">去配对 →</button>
+            </div>
+
+            <div class="hud" id="hud"></div>
+
+            <div class="toolbar">
+              <select id="qualitySelect" title="画质档位（默认请求镜头最高分辨率）">
+                <option value="SD">480p</option>
+                <option value="HD">720p</option>
+                <option value="FHD">1080p</option>
+                <option value="QHD">2K</option>
+                <option value="UHD" selected>4K</option>
+              </select>
+              <span class="tool-sep"></span>
+              <button id="btnFront" title="切换到前置摄像头">前摄</button>
+              <button id="btnBack" title="切换到后置摄像头">后摄</button>
+              <button id="btnTorch" title="开关手电筒">手电筒</button>
+              <span class="tool-sep"></span>
+              <button id="btnMirror" title="水平镜像">镜像</button>
+              <button id="btnSnapshot" title="保存当前画面">截图</button>
+              <button id="btnFullscreen" title="全屏">全屏</button>
+            </div>
           </div>
         </section>
 
-        <section class="side">
-          <div class="card">
-            <header>
-              <h3>电脑声音 → 手机</h3>
-              <span class="badge off" id="audioBadge">未推送</span>
-            </header>
-            <p class="muted small">把电脑正在播放的声音实时送到手机扬声器，可当无线音箱使用。</p>
-            <div class="row">
-              <button class="primary" id="btnAudioOn">开始推送</button>
-              <button id="btnAudioOff">停止</button>
-              <label class="check"><input type="checkbox" id="pushAudioAuto" /> 连上自动推</label>
-            </div>
+        <!-- ============================ 配对 ============================ -->
+        <section class="page page-pair" data-page="pair" hidden>
+          <div class="page-head">
+            <h2>配对手机</h2>
+            <p class="muted small">电脑和手机连同一个 Wi-Fi；手机 App 里输入 6 位码，或直接扫码。</p>
           </div>
 
-          <div class="card">
-            <header>
-              <h3>手机麦克风 → 电脑</h3>
-              <span class="badge off" id="micBadge">未启用</span>
-            </header>
-            <p class="muted small">
-              手机当系统麦克风，需要虚拟声卡中转：自检面板可一键安装
-              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>。
-              输出选 <b>CABLE Input</b>，录音软件里选 <b>CABLE Output</b>。
-            </p>
-            <div class="row">
-              <select id="micSink"></select>
-              <button class="primary" id="btnMicOn">启用</button>
-              <button id="btnMicOff">停止</button>
+          <div class="grid grid-pair">
+            <div class="card card-code">
+              <header>
+                <h3>配对码</h3>
+                <span class="muted small" id="pairTtl"></span>
+              </header>
+
+              <div class="pair">
+                <div class="code" id="pairCode">------</div>
+                <img class="qr" id="pairQr" alt="配对二维码" />
+              </div>
+
+              <div class="url" id="pairUrl">等待生成…</div>
+
+              <div class="row">
+                <select id="pairHost" title="手机能连上的网卡地址"></select>
+                <button class="ghost small" id="btnCopyUrl" title="复制电脑地址">复制地址</button>
+              </div>
+
+              <button class="primary wide" id="btnNewCode">生成新配对码</button>
+              <p class="muted small hint">配对码 5 分钟内有效；手机配对成功后会被记住，下次自动连接。</p>
             </div>
-            <label class="check"><input type="checkbox" id="micAuto" /> 连上自动启用</label>
+
+            <div class="card card-devices">
+              <header>
+                <h3>已配对设备</h3>
+                <button class="ghost small" id="btnRefreshDevices">刷新</button>
+              </header>
+              <ul class="devices" id="devices"></ul>
+              <p class="muted small hint">解除后，那台手机需要重新扫码配对。</p>
+            </div>
+
+            <div class="card card-steps">
+              <header><h3>三步连上</h3></header>
+              <ol class="steps">
+                <li><b>电脑</b>：这一页会显示配对码和二维码。</li>
+                <li><b>手机</b>：装好 PhoneBridge App，扫码或手输配对码。</li>
+                <li><b>连上后</b>：画面会自动切到「画面」页，可继续开声音和虚摄。</li>
+              </ol>
+              <p class="muted small hint">连不上的话，去「诊断」页一键自检，常见原因是防火墙或不在同一网段。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================ 设置 ============================ -->
+        <section class="page page-tune" data-page="tune" hidden>
+          <div class="page-head">
+            <h2>声音与虚拟设备</h2>
+            <p class="muted small">按需开启，关掉的功能不占带宽。</p>
           </div>
 
-          <div class="card">
-            <header>
-              <h3>虚拟摄像头</h3>
-              <span class="badge off" id="vcamBadge">未启用</span>
-            </header>
-            <p class="muted small">
-              启用后，微信 / Zoom / OBS / Firefox 里会出现 <b>PhoneBridge Camera</b>。
-              驱动已随安装包注册（64 + 32 位）。
-            </p>
-            <div class="row">
-              <button class="primary" id="btnVcamOn">启用</button>
-              <button id="btnVcamOff">停止</button>
-              <button class="ghost" id="btnVcamInstall">重新注册</button>
+          <div class="grid grid-tune">
+            <div class="card">
+              <header>
+                <h3>电脑声音 → 手机</h3>
+                <span class="badge off" id="audioBadge">未推送</span>
+              </header>
+              <p class="muted small">把电脑正在播放的声音实时送到手机扬声器，可当无线音箱用。</p>
+              <div class="row">
+                <button class="primary" id="btnAudioOn">开始推送</button>
+                <button id="btnAudioOff">停止</button>
+              </div>
+              <label class="check"><input type="checkbox" id="pushAudioAuto" /> 连上自动推送</label>
             </div>
-            <p class="muted small">
-              Windows「相机」应用与 Chrome 看不到 DirectShow 设备，属系统限制；用微信 / Zoom / OBS 验证。
-            </p>
+
+            <div class="card">
+              <header>
+                <h3>手机麦克风 → 电脑</h3>
+                <span class="badge off" id="micBadge">未启用</span>
+              </header>
+              <p class="muted small">
+                手机当系统麦克风，需要虚拟声卡中转：在「诊断」里一键装
+                <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>。
+                输出选 <b>CABLE Input</b>，录音软件里选 <b>CABLE Output</b>。
+              </p>
+              <div class="row">
+                <select id="micSink"></select>
+                <button class="ghost small" id="btnMicRefresh" title="刷新音频输出设备">刷新</button>
+              </div>
+              <div class="row">
+                <button class="primary" id="btnMicOn">接入电脑</button>
+                <button id="btnMicOff">停止</button>
+                <button class="ghost" id="btnPhoneMicMute">手机端静音</button>
+              </div>
+              <label class="check"><input type="checkbox" id="micAuto" /> 连上自动接入</label>
+            </div>
+
+            <div class="card">
+              <header>
+                <h3>虚拟摄像头</h3>
+                <span class="badge off" id="vcamBadge">未启用</span>
+              </header>
+              <p class="muted small">
+                启用后，微信 / Zoom / OBS / Firefox 里会出现 <b>PhoneBridge Camera</b>。
+                驱动随安装包注册（64 + 32 位）。
+              </p>
+              <div class="row">
+                <button class="primary" id="btnVcamOn">启用</button>
+                <button id="btnVcamOff">停止</button>
+                <button class="ghost" id="btnVcamInstall">重新注册</button>
+              </div>
+              <p class="muted small hint">Windows「相机」和 Chrome 看不到 DirectShow 设备，属系统限制；用微信 / Zoom / OBS 验证。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================ 诊断 ============================ -->
+        <section class="page page-diag" data-page="diag" hidden>
+          <div class="page-head">
+            <h2>连接自检</h2>
+            <p class="muted small">连不上时先点这里，逐项检查地址、防火墙、虚拟设备。</p>
           </div>
 
-          <div class="card log-card">
-            <header>
-              <h3>运行日志</h3>
-              <button class="ghost small" id="btnClearLog">清空</button>
-            </header>
-            <pre id="log"></pre>
+          <div class="grid grid-diag">
+            <div class="card">
+              <header>
+                <h3>检查结果</h3>
+                <button class="ghost small" id="btnCheckUpdate">检查更新</button>
+                <button class="primary small" id="btnDiag">开始检查</button>
+              </header>
+              <ul class="diag" id="diagList">
+                <li class="muted small">还没有检查过。</li>
+              </ul>
+            </div>
+
+            <div class="card log-card">
+              <header>
+                <h3>运行日志</h3>
+                <button class="ghost small" id="btnClearLog">清空</button>
+              </header>
+              <pre id="log"></pre>
+            </div>
           </div>
         </section>
       </main>

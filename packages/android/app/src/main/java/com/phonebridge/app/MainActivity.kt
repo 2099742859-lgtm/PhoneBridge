@@ -46,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -80,11 +79,37 @@ class MainActivity : ComponentActivity() {
             }
         }
         ensurePermissions()
+        syncBridgeService()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // The foreground service can only claim the camera type once the camera
+        // permission is actually granted, so (re)start it after the prompt.
+        if (requestCode == REQUEST_CODE) syncBridgeService()
+    }
+
+    private fun hasCapturePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Camera access is revoked from background apps on Android 9+, and targetSdk
+     * 34 additionally requires a typed foreground service. Without this the
+     * stream stops as soon as the screen sleeps — which, for an app whose whole
+     * job is to sit there as a webcam, is the main failure mode.
+     */
+    private fun syncBridgeService() {
+        if (hasCapturePermission()) BridgeService.start(applicationContext)
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -243,7 +268,7 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
             Box(
                 Modifier
                     .size(8.dp)
-                    .background(if (state.connected) Color(0xFF22C55E) else Color(0xFFF59E0B), CircleShape),
+                    .background(if (state.connected) Color(0xFFFFFFFF) else Color(0xFF6A6A72), CircleShape),
             )
             Text(
                 state.status,
@@ -306,7 +331,7 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                         Text(
                             "硬件上限 ${state.captureWidth}×${state.captureHeight}",
                             fontSize = 10.sp,
-                            color = Color(0xFFFCA5A5),
+                            color = Color(0xFFD6D6DA),
                             modifier = Modifier.weight(1f),
                         )
                     } else {
@@ -323,7 +348,8 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                             onClick = controller::toggleTorch,
                             contentPadding = tinyPadding(),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (state.torch) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant,
+                                containerColor = if (state.torch) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (state.torch) Color.Black else Color.White,
                             ),
                         ) { Text(if (state.torch) "关灯" else "手电", fontSize = 11.sp) }
                     }
@@ -349,53 +375,13 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
             }
         }
 
-        Button(
-            onClick = { if (state.listening) controller.stopListening() else controller.startListening() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (state.listening) Color(0xFFEF4444) else MaterialTheme.colorScheme.primary,
-            ),
-        ) {
-            Text(if (state.listening) "停止听写（电脑端会实时收到文字）" else "开始语音输入", fontSize = 14.sp)
-        }
-
-        if (state.partialText.isNotBlank()) {
-            Text(
-                state.partialText,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (state.transcript.isNotBlank()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("已发送", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = controller::clearTranscript) { Text("清空", fontSize = 11.sp) }
-                    }
-                    Text(
-                        state.transcript.trim().takeLast(300),
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { controller.setLanguage(if (state.language == "zh-CN") "en-US" else "zh-CN") }) {
-                Text(if (state.language == "zh-CN") "识别语言：中文" else "识别语言：English", fontSize = 11.sp)
-            }
-            Spacer(Modifier.weight(1f))
+            Text(
+                if (state.micMuted) "手机麦克风已静音" else "手机麦克风开启",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
             TextButton(onClick = controller::reconnectNow) { Text("重连", fontSize = 11.sp) }
         }
 

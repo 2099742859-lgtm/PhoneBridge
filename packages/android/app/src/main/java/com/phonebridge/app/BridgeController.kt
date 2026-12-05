@@ -13,7 +13,6 @@ import com.phonebridge.app.rtc.VideoQuality
 import com.phonebridge.app.rtc.WebRtcClient
 import com.phonebridge.app.signaling.SignalingClient
 import com.phonebridge.app.util.Protocol
-import com.phonebridge.app.voice.SpeechInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,19 +51,15 @@ data class UiState(
     /** True when the preset exceeds what this lens supports. */
     val captureLimited: Boolean = false,
     val micMuted: Boolean = false,
-    val listening: Boolean = false,
-    val partialText: String = "",
-    val transcript: String = "",
     val volume: Float = 0.85f,
     val desktopOnline: Boolean = false,
     val connected: Boolean = false,
     val status: String = "未连接",
-    val language: String = "zh-CN",
 )
 
 /**
  * Single source of truth for the phone: owns the signaling socket, the WebRTC
- * peer, speech recognition and the persisted pairing data.
+ * peer and the persisted pairing data.
  */
 class BridgeController(private val app: Application) {
 
@@ -110,7 +105,10 @@ class BridgeController(private val app: Application) {
                     },
                 )
             }
-            if (connected) sendData(Protocol.cameraState(_state.value.facing, _state.value.torch))
+            if (connected) {
+                sendData(Protocol.cameraState(_state.value.facing, _state.value.torch))
+                sendData(Protocol.micState(_state.value.micMuted))
+            }
         }
 
         override fun onLocalVideoTrack(track: VideoTrack) {
@@ -136,10 +134,23 @@ class BridgeController(private val app: Application) {
         override fun onError(message: String) {
             _state.update { it.copy(error = message) }
         }
+
+        /**
+         * The first capture report is produced while the camera starts, which is
+         * before the data channel finishes opening — it used to be dropped, so
+         * the desktop HUD never learned the real resolution. Replay the newest
+         * dropped state now that the channel is usable.
+         */
+        override fun onDataChannelReady() {
+            val queued = pendingData ?: return
+            pendingData = null
+            if (rtc.sendData(queued.toString())) {
+                Log.d(TAG, "flushed queued ${queued.optString("type")}")
+            }
+        }
     })
 
     private var signaling: SignalingClient? = null
-    private var speech: SpeechInput? = null
     private var discovery: HubDiscovery? = null
     private var desktopPeerId: String? = null
     private var token: String = ""
@@ -147,6 +158,8 @@ class BridgeController(private val app: Application) {
     private var port: Int = Protocol.DEFAULT_PORT
     private var reconnectJob: Job? = null
     private var reconnectAttempt = 0
+    /** Newest state payload the data channel was not open for yet. */
+    private var pendingData: JSONObject? = null
 
     init {
         _state.update { it.copy(hasFlash = rtc.hasFlash()) }
@@ -194,8 +207,6 @@ class BridgeController(private val app: Application) {
         signaling?.close()
         signaling = null
         rtc.closePeer()
-        speech?.release()
-        speech = null
     }
 
     fun releaseAll() {
@@ -285,16 +296,20 @@ class BridgeController(private val app: Application) {
         token = ""
         prefs.edit().remove(KEY_TOKEN).apply()
         _videoTrack.value = null
+        stopBridgeService()
         _state.update {
             it.copy(
                 phase = Phase.NEEDS_PAIR,
                 desktopOnline = false,
                 connected = false,
                 status = "未连接",
-                transcript = "",
-                listening = false,
             )
         }
+    }
+
+    /** Nothing is streaming after an unpair, so give up the foreground slot. */
+    private fun stopBridgeService() {
+        runCatching { app.stopService(android.content.Intent(app, BridgeService::class.java)) }
     }
 
     fun reconnectNow() {
@@ -315,13 +330,13 @@ class BridgeController(private val app: Application) {
         token = ""
         prefs.edit().remove(KEY_TOKEN).apply()
         _videoTrack.value = null
+        stopBridgeService()
         _state.update {
             it.copy(
                 phase = Phase.NEEDS_PAIR,
                 desktopOnline = false,
                 connected = false,
                 status = "未连接",
-                listening = false,
                 error = message,
             )
         }
@@ -458,10 +473,8 @@ class BridgeController(private val app: Application) {
             "camera.switch" -> switchCamera(if (_state.value.facing == "front") "back" else "front")
             "camera.quality" -> setQuality(VideoQuality.fromName(value as? String))
             "torch" -> setTorch((value as? Boolean) ?: !_state.value.torch)
-            "voice.start" -> startListening()
-            "voice.stop" -> stopListening()
             "volume" -> setVolume((value as? Number)?.toFloat() ?: _state.value.volume)
-            "mic.mute" -> setMicMuted((value as? Boolean) ?: !_state.value.listening)
+            "mic.mute" -> setMicMuted((value as? Boolean) ?: !_state.value.micMuted)
         }
     }
 
@@ -489,6 +502,9 @@ class BridgeController(private val app: Application) {
     fun setMicMuted(muted: Boolean) {
         rtc.setMicEnabled(!muted)
         _state.update { it.copy(micMuted = muted) }
+        // Tell the desktop so its "手机端静音" button reflects the real state,
+        // no matter which side toggled it.
+        sendData(Protocol.micState(muted))
     }
 
     fun setVolume(value: Float) {
@@ -506,58 +522,18 @@ class BridgeController(private val app: Application) {
         _state.update { it.copy(quality = next) }
     }
 
-    /* ---------------------------------- voice ------------------------------- */
-
-    fun startListening() {
-        if (_state.value.listening) return
-        if (speech == null) {
-            speech = SpeechInput(app, object : SpeechInput.Listener {
-                override fun onPartial(text: String) {
-                    _state.update { it.copy(partialText = text) }
-                }
-
-                override fun onFinal(text: String) {
-                    _state.update {
-                        it.copy(partialText = "", transcript = (it.transcript + text + "\n").takeLast(4000))
-                    }
-                    sendData(Protocol.stt(text, true, _state.value.language))
-                }
-
-                override fun onError(message: String) {
-                    _state.update { it.copy(error = message, listening = false) }
-                    rtc.setMicEnabled(true)
-                }
-
-                override fun onStopped() {
-                    _state.update { it.copy(listening = false, partialText = "") }
-                    rtc.setMicEnabled(true)
-                }
-            }).also { it.language = _state.value.language }
-        }
-        // Only one component can own the microphone, so pause the WebRTC mic.
-        rtc.setMicEnabled(false)
-        speech?.start()
-        _state.update { it.copy(listening = true, partialText = "", error = null) }
-    }
-
-    fun stopListening() {
-        speech?.stop()
-        _state.update { it.copy(listening = false, partialText = "") }
-        rtc.setMicEnabled(true)
-    }
-
-    fun setLanguage(language: String) {
-        speech?.language = language
-        _state.update { it.copy(language = language) }
-    }
-
-    fun clearTranscript() = _state.update { it.copy(transcript = "") }
-
-    /* --------------------------------- helpers ------------------------------ */
+    /* ---------------------------------- helpers ------------------------------ */
 
     private fun sendData(json: JSONObject) {
-        if (rtc.sendData(json.toString())) return
-        Log.d(TAG, "data channel not ready, dropping ${json.optString("type")}")
+        if (rtc.sendData(json.toString())) {
+            pendingData = null
+            return
+        }
+        // Channel not open yet (or its buffer is full). These payloads are state
+        // snapshots, so keeping only the newest one is enough — it is replayed
+        // from onDataChannelReady().
+        pendingData = json
+        Log.d(TAG, "data channel not ready, queueing ${json.optString("type")}")
     }
 
     private fun parseAddress(rawHost: String, fallbackPort: Int): Pair<String, Int> {

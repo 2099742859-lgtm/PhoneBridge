@@ -53,9 +53,22 @@ function compareVersions(a: string, b: string): number {
  * args into one pre-quoted string instead, and use `exit $p.ExitCode` so a
  * failing netsh no longer reports success.
  */
+/** Single-quoted PowerShell literal. Doubling is the only escape PowerShell has. */
+function psSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "''").replace(/[\r\n]/g, ' ')}'`;
+}
+
 async function runElevated(file: string, args: string[]): Promise<boolean> {
-  const argString = args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ');
-  const script = `$p = Start-Process -FilePath '${file}' -ArgumentList '${argString}' -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
+  // Start-Process joins -ArgumentList with spaces and does NOT auto-quote
+  // elements, so an argument containing a space has to arrive pre-quoted.
+  // Embedded double quotes are escaped the way the Windows command-line parser
+  // expects. Both values also go through psSingleQuote: a path such as
+  // C:\Users\O'Brien\PhoneBridge would otherwise close the PowerShell literal
+  // early and the remainder of the path would be parsed as code.
+  const argString = args
+    .map((a) => (a.includes(' ') || a.includes('"') ? `"${a.replace(/"/g, '\\"')}"` : a))
+    .join(' ');
+  const script = `$p = Start-Process -FilePath ${psSingleQuote(file)} -ArgumentList ${psSingleQuote(argString)} -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
   try {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
     return true;
@@ -134,10 +147,44 @@ export function registerIpc(deps: Deps): void {
     if (init?.token) headers.Authorization = `Bearer ${init.token}`;
     const res = await fetch(`${base()}${path}`, { ...init, headers: { ...headers, ...(init?.headers as Record<string, string>) } });
     const text = await res.text();
-    const body = text ? JSON.parse(text) : {};
+    let body: unknown = {};
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { message: text };
+      }
+    }
     if (!res.ok) throw new Error((body as { message?: string }).message ?? `HTTP ${res.status}`);
     return body as T;
   };
+
+  /**
+   * Returns a token that the hub actually accepts. The saved token is meant to
+   * be long-lived, but it can stop working when the store's secret is
+   * regenerated (fresh install / cleared data) or after the 30-day TTL — and
+   * the old code handed that dead token to `/api/pair/code`, so the pairing code
+   * silently failed with 401. Probe it first, and only re-mint when it is no
+   * longer valid.
+   */
+  async function ensureSession(): Promise<string> {
+    const existing = settings.getToken();
+    if (existing) {
+      try {
+        await api('/api/me', { token: existing });
+        return existing;
+      } catch {
+        settings.clearSession();
+      }
+    }
+    const created = await api<{ token: string; account: Account }>('/api/auth/session', {
+      method: 'POST',
+      body: JSON.stringify({ name: '本机用户' }),
+    });
+    settings.setSession(created.token, created.account);
+    deps.emit({ type: 'auth:changed', payload: created.account });
+    return created.token;
+  }
 
   ipcMain.handle('app:info', (): AppInfo => ({
     name: deps.appName,
@@ -161,36 +208,25 @@ export function registerIpc(deps: Deps): void {
    * for the machine-local account. This is idempotent and needs no network.
    */
   ipcMain.handle('auth:ensure', async (): Promise<SessionInfo> => {
-    const existing = settings.getToken();
-    if (existing) {
-      const account = settings.getAccount();
-      if (account) return { token: existing, account };
-    }
-    const res = await api<{ token: string; account: Account }>('/api/auth/session', {
-      method: 'POST',
-      body: JSON.stringify({ name: '本机用户' }),
-    });
-    settings.setSession(res.token, res.account);
-    deps.emit({ type: 'auth:changed', payload: res.account });
-    return { token: res.token, account: res.account };
+    const token = await ensureSession();
+    return { token, account: settings.getAccount() };
   });
 
   /* --------------------------------- pairing -------------------------------- */
 
   ipcMain.handle('pair:code', async (_e, hostOverride?: string): Promise<PairCode> => {
-    let token = settings.getToken();
-    if (!token) {
-      const created = await api<{ token: string; account: Account }>('/api/auth/session', {
-        method: 'POST',
-        body: JSON.stringify({ name: '本机用户' }),
-      });
-      settings.setSession(created.token, created.account);
-      token = created.token;
+    let token = await ensureSession();
+    let issued: { code: string; expiresAt: number; ttlMs: number; wsUrl: string; httpUrl: string };
+    try {
+      issued = await api('/api/pair/code', { token });
+    } catch {
+      // The hub may have rotated its secret between the probe and this call.
+      // Drop the stale session and try exactly once more with a fresh token.
+      settings.clearSession();
+      token = await ensureSession();
+      issued = await api('/api/pair/code', { token });
     }
-    const res = await api<{ code: string; expiresAt: number; ttlMs: number; wsUrl: string; httpUrl: string }>(
-      '/api/pair/code',
-      { token },
-    );
+    const res = issued;
 
     // The HTTP request above goes over loopback, so the URL the hub echoes back
     // is 127.0.0.1 — useless for a phone. Rebuild it from the real LAN address.
@@ -207,7 +243,7 @@ export function registerIpc(deps: Deps): void {
     const qrDataUrl = await QRCode.toDataURL(qrPayload, {
       margin: 1,
       width: 320,
-      color: { dark: '#0f1115', light: '#ffffff' },
+      color: { dark: '#000000', light: '#ffffff' },
     });
     if (wanted !== host) settings.set({ pairHost: host });
     return { ...res, httpUrl, wsUrl, qrDataUrl, qrPayload, host, port: handle.port };
@@ -216,15 +252,13 @@ export function registerIpc(deps: Deps): void {
   /* --------------------------------- devices -------------------------------- */
 
   ipcMain.handle('devices:list', async () => {
-    const token = settings.getToken();
-    if (!token) return [];
+    const token = await ensureSession();
     const res = await api<{ devices: unknown[] }>('/api/devices', { token });
     return res.devices;
   });
 
   ipcMain.handle('devices:revoke', async (_e, id: string) => {
-    const token = settings.getToken();
-    if (!token) return;
+    const token = await ensureSession();
     await api(`/api/devices/${id}`, { method: 'DELETE', token });
   });
 
@@ -237,7 +271,27 @@ export function registerIpc(deps: Deps): void {
   /* -------------------------------- settings -------------------------------- */
 
   ipcMain.handle('settings:get', () => settings.get());
-  ipcMain.handle('settings:set', (_e, patch: Partial<DesktopSettings>) => settings.set(patch));
+  ipcMain.handle('settings:set', (_e, patch: Partial<DesktopSettings>) => {
+    // Whitelist real preference keys. `set()` spreads its argument straight
+    // into the persisted object, so an unexpected key (token/account) would
+    // overwrite the session stored next to the settings.
+    const allowed: (keyof DesktopSettings)[] = [
+      'pushSystemAudio',
+      'minimizeToTray',
+      'micBridge',
+      'micSinkId',
+      'virtualCam',
+      'uiScale',
+      'pairHost',
+    ];
+    const safe: Partial<DesktopSettings> = {};
+    for (const key of allowed) {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, key)) {
+        (safe as Record<string, unknown>)[key] = (patch as Record<string, unknown>)[key];
+      }
+    }
+    return settings.set(safe);
+  });
 
   /* ------------------------------ diagnostics ------------------------------- */
 

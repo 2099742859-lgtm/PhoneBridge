@@ -42,6 +42,30 @@ export interface LinkHooks {
 const ICE_SERVERS: RTCIceServer[] = [];
 
 /**
+ * Sorts the receiver's codec list so hardware-friendly H.264 Baseline comes
+ * first. Doing it through `setCodecPreferences` is more reliable than editing
+ * SDP text: the browser then negotiates the same order on renegotiation and
+ * keeps RTX/FEC payloads correctly associated.
+ */
+function preferLowLatencyVideoCodecs(transceiver: RTCRtpTransceiver): void {
+  const caps = RTCRtpReceiver.getCapabilities?.('video');
+  if (!caps?.codecs?.length) return;
+  type CodecCapability = { mimeType: string; clockRate: number; channels?: number; sdpFmtpLine?: string };
+  const rank = (codec: CodecCapability): number => {
+    if (codec.mimeType.toLowerCase() !== 'video/h264') return 3;
+    const profile = /profile-level-id=([0-9a-f]{2})/i.exec(codec.sdpFmtpLine ?? '')?.[1]?.toLowerCase();
+    return profile === '42' || profile === '58' ? 0 : 1;
+  };
+  const ordered = [...(caps.codecs as CodecCapability[])].sort((a, b) => rank(a) - rank(b));
+  try {
+    transceiver.setCodecPreferences(ordered);
+  } catch {
+    /* older Chromium: the SDP munging below still applies */
+  }
+}
+
+
+/**
  * Reorders the video m-line so H.264 is offered ahead of VP8/VP9/AV1.
  *
  * The phone is the video sender and picks the first codec in our offer that it
@@ -135,11 +159,21 @@ export class BridgeLink {
   private dc: RTCDataChannel | null = null;
   private displayStream: MediaStream | null = null;
   private audioTrack: MediaStreamTrack | null = null;
+  private audioTx: RTCRtpTransceiver | null = null;
   private statsTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private lastBytes = 0;
   private lastTs = 0;
   private manualClose = false;
+  /**
+   * Candidates that arrived before the remote description was applied.
+   * `addIceCandidate` rejects in that window, and each rejection used to drop
+   * the candidate for good — on a LAN the phone gathers and sends its host
+   * candidate immediately after it answers, so losing it costs a retry round.
+   */
+  private pendingCandidates: RTCIceCandidateInit[] = [];
+  /** Only capture desktop audio when the user asked for it. */
+  private wantAudio = false;
 
   peerId = '';
   phonePeerId = '';
@@ -178,7 +212,18 @@ export class BridgeLink {
     ws.onclose = (ev) => {
       this.hooks.onState('idle', `socket closed (${ev.code})`);
       if (this.manualClose) return;
-      this.reconnectTimer = window.setTimeout(() => this.openSocket(), 1500);
+      // 4401 = bad/expired token, 4403 = device revoked. Retrying either in a
+      // loop would hammer the hub forever on credentials that can never work;
+      // surface the real reason instead and let the user re-pair / restart.
+      if (ev.code === 4401) {
+        this.hooks.onLog('error', '中枢鉴权失败（令牌已失效），请重新生成本机会话');
+        return;
+      }
+      if (ev.code === 4403) {
+        this.hooks.onLog('warn', '本设备已被解除配对，请重新扫码配对');
+        return;
+      }
+      this.reconnectTimer = window.setTimeout(() => this.openSocket(), 800);
     };
   }
 
@@ -262,15 +307,24 @@ export class BridgeLink {
     this.closePeer();
     this.hooks.onState('signaling');
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, bundlePolicy: 'max-bundle' });
+    const pc = new RTCPeerConnection({
+      iceServers: ICE_SERVERS,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+      // Gather host candidates as soon as the peer exists instead of waiting for
+      // the first offer round-trip. On a LAN this shaves the ICE phase down to
+      // a few milliseconds.
+      iceCandidatePoolSize: 2,
+    });
     this.pc = pc;
 
-    pc.addTransceiver('video', { direction: 'recvonly' });
+    const videoTx = pc.addTransceiver('video', { direction: 'recvonly' });
+    preferLowLatencyVideoCodecs(videoTx);
     pc.addTransceiver('audio', { direction: 'recvonly' });
 
-    const track = await this.ensureAudioTrack();
+    const track = this.wantAudio ? await this.ensureAudioTrack() : null;
     if (track && pc === this.pc) {
-      pc.addTransceiver(track, { direction: 'sendonly' });
+      this.audioTx = pc.addTransceiver(track, { direction: 'sendonly' });
       this.hooks.onLog('ok', '系统声音回环已就绪');
     }
 
@@ -329,15 +383,22 @@ export class BridgeLink {
       if (kind === 'answer') {
         await pc.setRemoteDescription(payload as unknown as RTCSessionDescriptionInit);
         this.hooks.onLog('info', '已收到 SDP answer');
+        await this.flushPendingCandidates(pc);
       } else if (kind === 'candidate' && payload) {
+        // No remote description yet → keep it and apply once there is one.
+        if (!pc.remoteDescription) {
+          this.pendingCandidates.push(payload as unknown as RTCIceCandidateInit);
+          return;
+        }
         await pc.addIceCandidate(payload as unknown as RTCIceCandidateInit);
       } else if (kind === 'offer') {
         // Phone renegotiation (e.g. camera restart): answer and re-attach audio.
         await pc.setRemoteDescription(payload as unknown as RTCSessionDescriptionInit);
-        const track = await this.ensureAudioTrack();
+        await this.flushPendingCandidates(pc);
+        const track = this.wantAudio ? await this.ensureAudioTrack() : null;
         if (track) {
-          const target = pc.getTransceivers().find((t) => t.receiver.track.kind === 'audio' && t.direction === 'sendonly');
-          if (target) await target.sender.replaceTrack(track);
+          const tx = this.audioTx ?? pc.getTransceivers().find((t) => t.direction === 'sendonly');
+          if (tx) await tx.sender.replaceTrack(track);
         }
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(withStereoOpus(answer));
@@ -345,6 +406,18 @@ export class BridgeLink {
       }
     } catch (err) {
       this.hooks.onLog('error', `信令处理失败: ${(err as Error).message}`);
+    }
+  }
+
+  private async flushPendingCandidates(pc: RTCPeerConnection): Promise<void> {
+    const queued = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch (err) {
+        this.hooks.onLog('warn', `补灌 ICE 候选失败: ${(err as Error).message}`);
+      }
     }
   }
 
@@ -363,6 +436,10 @@ export class BridgeLink {
       jitterBufferTarget?: number;
     };
     const isVideo = receiver.track?.kind === 'video';
+    // `motion` tells the decoder to prioritise frame freshness over detail,
+    // which is what a live camera feed wants. `speech` keeps the Opus decoder
+    // on its low-delay path for the phone mic.
+    if (receiver.track) receiver.track.contentHint = isVideo ? 'motion' : 'speech';
     try {
       r.jitterBufferTarget = isVideo ? 0 : 60;
       r.playoutDelayHint = isVideo ? 0 : 0.06;
@@ -402,6 +479,7 @@ export class BridgeLink {
 
   closePeer(): void {
     this.stopStats();
+    this.pendingCandidates = [];
     if (this.dc) {
       try {
         this.dc.close();
@@ -414,6 +492,7 @@ export class BridgeLink {
       this.pc.onconnectionstatechange = null;
       this.pc.onicecandidate = null;
       this.pc.ontrack = null;
+      this.audioTx = null;
       try {
         this.pc.close();
       } catch {
@@ -456,20 +535,25 @@ export class BridgeLink {
   /** Attach or detach the loopback track on an established session. */
   async setAudioEnabled(enabled: boolean): Promise<boolean> {
     const pc = this.pc;
+    this.wantAudio = enabled;
     if (!pc) return false;
     if (!enabled) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+      const sender = this.audioTx?.sender ?? pc.getSenders().find((s) => s.track?.kind === 'audio');
       await sender?.replaceTrack(null);
+      // Actually end the screen/audio capture instead of leaving it running in
+      // the background: getDisplayMedia keeps the capture session alive (and
+      // the OS "sharing" indicator lit) until the track is stopped.
+      this.stopAudio();
       this.hooks.onLog('info', '已停止向手机推送电脑声音');
       return true;
     }
     const track = await this.ensureAudioTrack();
     if (!track) return false;
-    const transceiver = pc.getTransceivers().find((t) => t.receiver.track.kind === 'audio' && t.direction === 'sendonly');
+    const transceiver = this.audioTx;
     if (transceiver) {
       await transceiver.sender.replaceTrack(track);
     } else {
-      pc.addTransceiver(track, { direction: 'sendonly' });
+      this.audioTx = pc.addTransceiver(track, { direction: 'sendonly' });
       // Renegotiate so the phone picks up the new m-line.
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -477,6 +561,11 @@ export class BridgeLink {
     }
     this.hooks.onLog('ok', '已开始向手机推送电脑声音');
     return true;
+  }
+
+  /** Keep the session in sync with the "自动推送电脑声音" preference. */
+  setWantAudio(enabled: boolean): void {
+    this.wantAudio = enabled;
   }
 
   stopAudio(): void {

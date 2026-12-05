@@ -113,14 +113,28 @@ app.on('window-all-closed', () => {
   if (process.platform === 'darwin') return;
 });
 
-app.on('before-quit', async () => {
+/**
+ * Electron does not await an async `before-quit` handler — it quits as soon as
+ * the handler returns, which left `handle.stop()` (and the `store.flushNow()`
+ * at its end) racing the process exit. Pending device/token writes could be
+ * lost, which looks like "pairing randomly disappeared" on the next launch.
+ * So: hold the quit, run the shutdown, then exit explicitly.
+ */
+let shuttingDown = false;
+app.on('before-quit', (event) => {
   (app as unknown as { isQuitting?: boolean }).isQuitting = true;
+  if (shuttingDown) return;
+  shuttingDown = true;
+  event.preventDefault();
   destroyTray();
-  try {
-    await handle?.stop();
-  } catch {
-    /* ignore */
-  }
+  void (async () => {
+    try {
+      await handle?.stop();
+    } catch {
+      /* the hub may already be down */
+    }
+    app.exit(0);
+  })();
 });
 
 process.on('uncaughtException', (err) => {

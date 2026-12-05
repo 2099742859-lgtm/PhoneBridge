@@ -32,10 +32,12 @@ export class VirtualCamPump {
   }
 
   stop(): void {
-    if (this.timer !== null) {
-      window.clearInterval(this.timer);
-      this.timer = null;
-    }
+    // Only report a state change when it was actually running — `stop()` is
+    // also called on every "phone disconnected" even when the virtual camera
+    // was never started, which used to flip the badge to "已停止".
+    if (this.timer === null) return;
+    window.clearInterval(this.timer);
+    this.timer = null;
     this.onStatus('已停止', false);
   }
 

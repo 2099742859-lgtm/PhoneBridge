@@ -78,8 +78,19 @@ export async function startBridge(input: Partial<HubConfig> & { dataDir: string;
   );
 
   const server = http.createServer(app);
+  // Signaling is a stream of tiny JSON frames. Nagle would batch them for up to
+  // ~40 ms waiting for more data — pure added latency on a LAN where the next
+  // frame is always small. TCP_NODELAY sends every SDP/ICE frame immediately.
+  server.on('connection', (socket) => socket.setNoDelay(true));
   const port = await listen(server, config.port ?? DEFAULT_PORT, config.host);
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4 * 1024 * 1024 });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 4 * 1024 * 1024,
+    // Compression on a 200-byte ICE/SDP message costs CPU and adds a round of
+    // buffering for a negligible size win. Off keeps signaling immediate.
+    perMessageDeflate: false,
+  });
   const hub = new Hub(store, log, { name: config.appName, version: config.version, port });
   hubRef = hub;
   hub.start();

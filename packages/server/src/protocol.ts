@@ -30,10 +30,7 @@ export type ControlAction =
   | 'camera.facing'
   | 'torch'
   | 'mic.mute'
-  | 'voice.start'
-  | 'voice.stop'
-  | 'volume'
-  | 'ping';
+  | 'volume';
 
 /* ------------------------------ client -> hub ------------------------------ */
 
@@ -139,8 +136,8 @@ export interface PairRedeemResult {
 
 /** Data-channel messages exchanged directly between the phone and the desktop. */
 export type DataChannelMessage =
-  | { type: 'stt'; text: string; final: boolean; lang?: string }
   | { type: 'camera'; facing: 'front' | 'back'; torch: boolean }
+  | { type: 'mic'; muted: boolean }
   | { type: 'cmd'; action: ControlAction; value?: unknown }
   | { type: 'hello'; device: string; platform: string; appVersion: string }
   | { type: 'stats'; rttMs?: number; videoKbps?: number };
