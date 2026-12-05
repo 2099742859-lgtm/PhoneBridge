@@ -66,3 +66,8 @@ linux:
   category: Utility
   icon: assets/icon.png
   maintainer: PhoneBridge contributors
+  # Without this the default name comes from the scoped package name
+  # ("@phonebridge/desktop"), which makes fpm try to write into a
+  # release/@phonebridge/ directory that does not exist.
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
+  executableName: phonebridge
