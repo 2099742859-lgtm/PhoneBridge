@@ -1,6 +1,7 @@
 import { BrowserWindow, clipboard, ipcMain, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import QRCode from 'qrcode';
@@ -52,6 +53,52 @@ function findVcamDll(): string {
     path.join(process.cwd(), 'vcam', 'PhoneBridgeCamera.dll'),
   ];
   return candidates.find((p) => p && fs.existsSync(p)) ?? '';
+}
+
+/**
+ * VB-CABLE is donationware whose licence forbids bundling it into another
+ * product's installer, so it cannot ship inside our setup. Downloading the
+ * unmodified official package and letting *its* setup run keeps us on the right
+ * side of that licence while still being one click for the user.
+ */
+const VBCABLE_URL = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip';
+
+async function installVbCable(): Promise<{ ok: boolean; message: string }> {
+  if (process.platform !== 'win32') return { ok: false, message: '仅 Windows 支持虚拟声卡' };
+  const dir = path.join(os.tmpdir(), `phonebridge-vbcable-${Date.now()}`);
+  const zip = path.join(dir, 'vbcable.zip');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await fetch(VBCABLE_URL, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 200_000) throw new Error('下载的文件不完整');
+    fs.writeFileSync(zip, buf);
+  } catch (err) {
+    return {
+      ok: false,
+      message: `下载 VB-CABLE 失败：${(err as Error).message}。可手动到 vb-audio.com/Cable 下载安装。`,
+    };
+  }
+
+  try {
+    await run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}' -Force`,
+    ]);
+  } catch (err) {
+    return { ok: false, message: `解压驱动包失败：${(err as Error).message}` };
+  }
+
+  const setup = path.join(dir, 'VBCABLE_Setup_x64.exe');
+  if (!fs.existsSync(setup)) return { ok: false, message: '驱动包里没有 VBCABLE_Setup_x64.exe' };
+
+  const ok = await runElevated(setup, ['-i', '-h']);
+  return ok
+    ? { ok: true, message: '虚拟声卡已安装。重启电脑后会出现 CABLE Input / CABLE Output。' }
+    : { ok: false, message: '安装被取消，或驱动安装失败' };
 }
 
 export function registerIpc(deps: Deps): void {
@@ -303,6 +350,9 @@ export function registerIpc(deps: Deps): void {
         ok,
         message: ok ? '虚拟摄像头已注册，重开微信/Zoom 即可看到 PhoneBridge Camera' : '注册失败或取消了授权',
       };
+    }
+    if (kind === 'install-cable') {
+      return installVbCable();
     }
     if (kind === 'open-cable') {
       await shell.openExternal('https://vb-audio.com/Cable/');

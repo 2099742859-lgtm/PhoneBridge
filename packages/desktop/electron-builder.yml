@@ -18,61 +18,39 @@ files:
   - "!node_modules/**/*"
   - "package.json"
 
+# The DirectShow virtual camera ships inside the installer and is registered by
+# the NSIS script, so users never unzip a driver or run regsvr32 by hand.
+# `resources/vcam/` is populated by CI (see .github/workflows/desktop.yml).
 extraResources:
   - from: "public"
     to: "public"
     filter: ["**/*"]
-  - from: "assets/github-client-id.txt"
-    to: "github-client-id.txt"
+  - from: "resources/vcam"
+    to: "vcam"
+    filter: ["**/*"]
 
 npmRebuild: false
 buildDependenciesFromSource: false
 asar: true
 
 win:
+  # Windows setup only. The app is Windows-specific (WASAPI loopback capture,
+  # DirectShow virtual camera, Win32 input injection), so macOS/Linux builds
+  # would produce installers whose core features cannot work at all.
   target:
     - target: nsis
       arch: [x64]
-    - target: portable
-      arch: [x64]
   icon: assets/icon.png
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
 
 nsis:
-  # nsis and portable both emit .exe; without distinct names one silently
-  # overwrites the other.
-  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
   oneClick: false
-  perMachine: false
+  # Registering a COM filter is machine-wide, which requires elevation.
+  perMachine: true
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: PhoneBridge
-
-portable:
-  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
-
-mac:
-  target:
-    - target: dmg
-      arch: [arm64, x64]
-  category: public.app-category.utilities
-  icon: assets/icon.png
-  hardenedRuntime: true
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
-  extendInfo:
-    NSCameraUsageDescription: PhoneBridge receives the camera stream from your phone.
-    NSMicrophoneUsageDescription: PhoneBridge can monitor the phone microphone.
-    NSAudioCaptureUsageDescription: PhoneBridge forwards system audio to your phone.
-
-linux:
-  target:
-    - AppImage
-    - deb
-  category: Utility
-  icon: assets/icon.png
-  maintainer: PhoneBridge contributors
-  # Without this the default name comes from the scoped package name
-  # ("@phonebridge/desktop"), which makes fpm try to write into a
-  # release/@phonebridge/ directory that does not exist.
-  artifactName: ${productName}-${version}-linux-${arch}.${ext}
-  executableName: phonebridge
+  # Registers / unregisters PhoneBridgeCamera.dll around the file copy.
+  include: build/installer.nsh
+  deleteAppDataOnUninstall: false

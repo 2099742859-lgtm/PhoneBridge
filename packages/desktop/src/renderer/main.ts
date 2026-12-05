@@ -525,7 +525,9 @@ function renderDiag(items: DiagItem[]): void {
           ? '一键放行防火墙'
           : item.fix === 'install-vcam'
             ? '注册虚拟摄像头'
-            : '打开';
+            : item.fix === 'install-cable'
+              ? '一键安装虚拟声卡'
+              : '打开';
       btn.onclick = async () => {
         btn.disabled = true;
         const res = await window.bridge.diag.fix(item.fix!);
@@ -552,9 +554,9 @@ async function extraChecks(): Promise<DiagItem[]> {
       title: '虚拟声卡 (VB-CABLE)',
       level: hasCable ? 'ok' : 'warn',
       detail: hasCable
-        ? '检测到 CABLE Input，手机麦克风可以接入系统'
-        : '没有检测到 CABLE 设备。想用手机当系统麦克风，需要先装免费的 VB-CABLE。',
-      fix: hasCable ? undefined : 'open-cable',
+        ? '检测到 CABLE 设备，手机麦克风可以接入系统'
+        : '没有检测到 CABLE 设备。点右侧按钮自动下载官方驱动包并安装（约 1.3 MB，装完需重启）。',
+      fix: hasCable ? undefined : 'install-cable',
     });
   } catch (err) {
     items.push({ id: 'cable', title: '虚拟声卡', level: 'info', detail: `无法枚举音频设备: ${(err as Error).message}` });

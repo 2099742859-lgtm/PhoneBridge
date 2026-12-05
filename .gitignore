@@ -10,6 +10,10 @@ build/
 release/
 *.tsbuildinfo
 
+# ...except the NSIS installer script, which is source, not output
+!packages/desktop/build/
+!packages/desktop/build/**
+
 # electron-builder cache
 .cache/
 
@@ -49,3 +53,6 @@ packages/vcam/*.exp
 packages/vcam/*.lib
 packages/vcam/*.pdb
 packages/vcam/exports.txt
+
+# virtual camera DLL is built by CI and copied in before packaging
+packages/desktop/resources/vcam/*.dll

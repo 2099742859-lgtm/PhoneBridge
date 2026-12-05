@@ -7,7 +7,9 @@
 把 Android 手机变成电脑的**无线摄像头、扬声器和麦克风**——全部走同一个局域网，不经过任何服务器。
 
 > **直接下载**：<https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>
-> 里面有 Windows 安装包 / 便携版、macOS dmg、Linux AppImage/deb，以及手机 APK。
+> 只有两个文件：Windows 安装包 `PhoneBridge-x.y.z-win-x64-setup.exe` 和手机 `PhoneBridge-x.y.z.apk`。
+>
+> 安装包**已内置虚拟摄像头驱动并自动注册**，装完即用，不需要再解压驱动或手动注册。
 
 - **手机摄像头 → 电脑**：前摄 / 后摄随时切换，支持手电筒、镜像、截图、全屏
 - **手机 = 电脑的真·摄像头**：内置 DirectShow 虚拟摄像头，微信 / Zoom / 浏览器 / OBS 的设备列表里直接选 `PhoneBridge Camera`
@@ -21,12 +23,13 @@
 
 | 想要的效果 | 做法 | 依赖 |
 | --- | --- | --- |
-| 摄像头出现在**任何软件**的设备列表 | 下载 `PhoneBridge-vcam-*.zip`，解压后右键 `install.bat` → 以管理员身份运行（一次性注册），之后在软件里选 `PhoneBridge Camera` | 无 |
-| 手机当**系统麦克风** | 装免费的 [VB-CABLE](https://vb-audio.com/Cable/)，桌面端点「手机麦克风 → 电脑」，选 `CABLE Input`；录音软件里选 `CABLE Output` | VB-CABLE |
+| 摄像头出现在**任何软件**的设备列表 | **安装包已内置并自动注册**，直接在任何软件里选 `PhoneBridge Camera` | 无 |
+| 手机当**系统麦克风** | 应用内「连接自检」点 **一键安装虚拟声卡**，装完重启；桌面端选 `CABLE Input`，录音软件选 `CABLE Output` | VB-CABLE |
 | 手机当**扬声器** | 桌面端点「开始推送」，手机端音量可调 | 无 |
 
-> 为什么麦克风要绕一圈：Windows 不允许用户态程序凭空造音频设备，那需要签名内核驱动（EV 证书 + 微软认证）。虚拟声卡中转是唯一不需要我们发驱动的做法。
-> 摄像头则没这个问题——DirectShow 滤镜就是普通的 in-proc COM DLL，一次 `regsvr32` 即可。
+> **摄像头**：DirectShow 滤镜就是一个 in-proc COM DLL，随安装包分发，安装时由 NSIS 调用系统注册工具注册，卸载时自动注销。
+>
+> **麦克风**：Windows 不允许用户态程序凭空造音频设备，必须用签名内核驱动。这里用免费的 VB-CABLE 中转——但它的许可明确禁止被集成进别人的安装程序（"It is not allowed to integrate the VB-CABLE package in another software installation procedure without Author agreement"），所以**不能**打进我们的 setup。应用里提供一键安装：下载官方原版包 → 调起它自己的安装程序，属于「原样分发」，不违反许可。
 
 **画质**：手机端可在画面左上角切换 720p / 1080p / 2K，默认 1080p。桌面端右上角 HUD 会显示实际分辨率、码率和 RTT。
 
@@ -70,10 +73,11 @@ packages/
   server/    局域网中枢：本地账号 + JWT、配对码、WebSocket 信令、mDNS（零外部依赖）
   desktop/   Electron 桌面端（主进程 + preload + 渲染层）
   android/   Android 客户端（Compose + libwebrtc）
+  vcam/      DirectShow 虚拟摄像头（C++），由 CI 编译后打进 Windows 安装包
 scripts/
   e2e-hub.mjs   中枢端到端冒烟测试（26 项断言，CI 会跑）
 .github/workflows/
-  ci.yml / desktop.yml / android.yml / release.yml
+  ci.yml / desktop.yml / android.yml / vcam.yml / release.yml
 ```
 
 ---
@@ -104,7 +108,7 @@ npm run dist         # 当前平台
 
 **方式 A：下载现成的 APK（最省事）**
 
-打开 <https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>，下载 `PhoneBridge-1.0.0.apk` 装到手机。
+打开 <https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>，下载 `PhoneBridge-x.y.z.apk` 装到手机。
 
 这是**正式签名的 release 包**，不是 debug 包：体积更小、可长期升级覆盖安装。
 
@@ -167,11 +171,11 @@ git remote -v
 
 | 工作流 | 触发 | 产物 |
 | --- | --- | --- |
-| `ci.yml` | push / PR | 类型检查 + 中枢 20 项端到端测试 |
-| `desktop.yml` | push / PR | Windows `.exe`、macOS `.dmg`、Linux `.AppImage/.deb` |
+| `ci.yml` | push / PR | 类型检查 + 中枢 26 项端到端测试 |
+| `desktop.yml` | push / PR | Windows `setup.exe`（内含虚拟摄像头驱动） |
 | `android.yml` | push / PR | `app-debug.apk` / `app-release.apk` |
-| `vcam.yml` | push / PR（改动 `packages/vcam`） | Windows 虚拟摄像头 DLL |
-| `release.yml` | 打 tag `v1.0.0` | 汇总所有产物到 GitHub Release |
+| `vcam.yml` | push / PR（改动 `packages/vcam`） | 单独编译虚拟摄像头 DLL（仅供调试） |
+| `release.yml` | 打 tag `v1.x.x` | `setup.exe` + `apk` 汇总到 GitHub Release |
 
 发布一个版本：
 
@@ -180,7 +184,7 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-`release.yml` 会把三平台安装包和 APK 汇总到 GitHub Release，用户可以直接下载。
+`release.yml` 只产出两个文件：Windows 安装包和手机 APK。桌面端只做 Windows——WASAPI 回环、DirectShow 虚拟摄像头、Win32 文字注入都是 Windows 专有，出 mac/Linux 安装包没有意义。
 
 > CI 踩过的两个坑，已在工作流里修掉，备忘：
 > 1. `android-actions/setup-android@v3` 会执行 `sdkmanager tools`，新版 cmdline-tools 已删除该包 → 改用 runner 预装 SDK
@@ -231,9 +235,7 @@ gh secret set ANDROID_KEY_ALIAS --body 'phonebridge'
 - 两端都在同一 NAT 后，正常情况下 host candidate 就够用，无需 TURN
 
 **手机听不到电脑声音**
-- Windows：正常应自动工作（WASAPI loopback）
-- macOS：需要在「系统设置 → 隐私与安全性 → 屏幕录制」里授权（系统声音回环走的是屏幕捕获权限）
-- Linux：Chromium 不支持 loopback，会退化为「只推画面」
+- 正常应自动工作（WASAPI loopback），无需额外授权
 
 **语音输入没反应**
 - 手机上第一次点「开始语音输入」要允许麦克风权限

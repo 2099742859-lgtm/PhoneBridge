@@ -20,12 +20,8 @@ concurrency:
 
 jobs:
   build:
-    name: Package (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+    name: Package (Windows setup)
+    runs-on: windows-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -35,6 +31,24 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # The virtual camera is compiled here and dropped into the installer's
+      # resources, so a single setup.exe carries the driver with it.
+      - name: Build virtual camera driver
+        working-directory: packages/vcam
+        run: |
+          cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
+             PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera.dll `
+             /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
+                   strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
+          New-Item -ItemType Directory -Force -Path ../desktop/resources/vcam | Out-Null
+          Copy-Item PhoneBridgeCamera.dll ../desktop/resources/vcam/
+          Get-ChildItem ../desktop/resources/vcam
 
       - name: Install dependencies
         run: npm ci
@@ -50,16 +64,21 @@ jobs:
       - name: Build bundles
         run: npm run build
 
-      - name: Package installers
+      - name: Package installer
         run: npm run dist -w @phonebridge/desktop
+
+      - name: Verify the driver is inside the packaged app
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path release -Recurse -Filter PhoneBridgeCamera.dll -ErrorAction SilentlyContinue |
+                 Select-Object -First 1
+          if (-not $dll) { Write-Error "PhoneBridgeCamera.dll missing from the packaged app"; exit 1 }
+          Write-Host "driver packaged at $($dll.FullName)"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: phonebridge-${{ matrix.os }}
-          path: |
-            packages/desktop/release/*.exe
-            packages/desktop/release/*.dmg
-            packages/desktop/release/*.AppImage
-            packages/desktop/release/*.deb
-          if-no-files-found: warn
+          name: phonebridge-windows
+          path: packages/desktop/release/*.exe
+          if-no-files-found: error

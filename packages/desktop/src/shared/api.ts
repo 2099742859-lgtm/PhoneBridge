@@ -74,7 +74,7 @@ export interface DiagItem {
   level: DiagLevel;
   detail: string;
   /** Optional one-click fix offered to the user. */
-  fix?: 'install-vcam' | 'open-firewall' | 'open-cable' | 'open-device-manager';
+  fix?: 'install-vcam' | 'install-cable' | 'open-firewall' | 'open-cable' | 'open-device-manager';
 }
 
 export interface DiagReport {

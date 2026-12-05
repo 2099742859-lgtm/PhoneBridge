@@ -116,9 +116,9 @@
               <span class="badge off" id="micBadge">未启用</span>
             </header>
             <p class="muted small">
-              Windows 不允许软件凭空造音频设备，所以这里借虚拟声卡中转：装一个免费的
-              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>，把手机麦克风灌进
-              <b>CABLE Input</b>，其他软件从 <b>CABLE Output</b> 录音即可。
+              手机麦克风要变成系统麦克风，需要一个虚拟声卡中转。装免费的
+              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>（左侧「连接自检」里可一键安装），
+              把手机麦克风灌进 <b>CABLE Input</b>，其他软件从 <b>CABLE Output</b> 录音即可。
             </p>
             <select id="micSink"></select>
             <div class="row">
@@ -136,13 +136,13 @@
             </header>
             <p class="muted small">
               启用后，微信 / Zoom / 浏览器 / OBS 的摄像头列表里会出现
-              <b>PhoneBridge Camera</b>。首次使用点「注册驱动」（管理员授权一次）。
+              <b>PhoneBridge Camera</b>。驱动已随安装包装好并自动注册，无需手动操作。
               注意：Windows 自带的「相机」App 只认 Media Foundation 设备，看不到它；请用微信/Zoom/浏览器测试。
             </p>
             <div class="row">
               <button class="primary" id="btnVcamOn">启用</button>
               <button id="btnVcamOff">停止</button>
-              <button id="btnVcamInstall">注册驱动</button>
+              <button id="btnVcamInstall">重新注册驱动</button>
             </div>
             <p class="muted small" id="vcamHint">帧流地址：http://127.0.0.1:8789/frame.jpg</p>
           </div>
