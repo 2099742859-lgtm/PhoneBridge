@@ -5,6 +5,11 @@
   "description": "PhoneBridge desktop app — receive phone camera, send system audio, inject dictation.",
   "author": "PhoneBridge contributors",
   "license": "MIT",
+  "homepage": "https://github.com/2099742859-lgtm/PhoneBridge",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/2099742859-lgtm/PhoneBridge.git"
+  },
   "main": "dist/main/index.js",
   "scripts": {
     "build": "node scripts/build.mjs",

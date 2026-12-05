@@ -7,7 +7,7 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parent.parent / "assets"
 OUT.mkdir(parents=True, exist_ok=True)
 
-SS = 4  # supersampling factor
+SS = 2  # supersampling factor (1024px output -> 2048px render)
 
 
 def rounded_rect_sdf(x, y, cx, cy, hw, hh, r):
@@ -97,5 +97,5 @@ def write_png(path, size):
     print(f"wrote {path} ({path.stat().st_size} bytes)")
 
 
-write_png(OUT / "icon.png", 256)
+write_png(OUT / "icon.png", 1024)
 write_png(OUT / "tray.png", 32)
