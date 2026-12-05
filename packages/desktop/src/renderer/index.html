@@ -98,6 +98,25 @@
             <label class="check"><input type="checkbox" id="pushAudioAuto" /> 手机连上后自动推送</label>
           </div>
 
+          <div class="card">
+            <header>
+              <h3>手机麦克风 → 电脑</h3>
+              <span class="badge off" id="micBadge">未启用</span>
+            </header>
+            <p class="muted small">
+              Windows 不允许软件凭空造音频设备，所以这里借虚拟声卡中转：装一个免费的
+              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>，把手机麦克风灌进
+              <b>CABLE Input</b>，其他软件从 <b>CABLE Output</b> 录音即可。
+            </p>
+            <select id="micSink"></select>
+            <div class="row">
+              <button class="primary" id="btnMicOn">启用</button>
+              <button id="btnMicOff">停止</button>
+              <button class="ghost" id="btnMicRefresh">刷新设备</button>
+            </div>
+            <label class="check"><input type="checkbox" id="micAuto" /> 手机连上后自动启用</label>
+          </div>
+
           <div class="card log-card">
             <header>
               <h3>运行日志</h3>

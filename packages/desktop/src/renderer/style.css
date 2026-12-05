@@ -367,6 +367,26 @@ textarea:focus {
   border-color: var(--accent);
 }
 
+select {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+select:focus {
+  border-color: var(--accent);
+}
+
+.card a {
+  color: var(--accent-2);
+}
+
 .live {
   min-height: 16px;
   font-size: 12px;

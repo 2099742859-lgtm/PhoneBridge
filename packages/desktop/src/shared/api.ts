@@ -55,6 +55,10 @@ export interface DesktopSettings {
   dictationLanguage: 'zh-CN' | 'en-US';
   autoSubmit: boolean;
   minimizeToTray: boolean;
+  /** Route the phone microphone into a virtual cable so apps see it as a mic. */
+  micBridge: boolean;
+  /** deviceId of the audio *output* the phone mic is played into. */
+  micSinkId: string;
 }
 
 export interface BridgeApi {

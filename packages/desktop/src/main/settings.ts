@@ -9,6 +9,8 @@ const DEFAULTS: DesktopSettings = {
   dictationLanguage: 'zh-CN',
   autoSubmit: false,
   minimizeToTray: true,
+  micBridge: false,
+  micSinkId: '',
 };
 
 interface Persisted extends DesktopSettings {

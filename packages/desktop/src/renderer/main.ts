@@ -50,6 +50,13 @@ const els = {
   btnAudioOn: $<HTMLButtonElement>('btnAudioOn'),
   btnAudioOff: $<HTMLButtonElement>('btnAudioOff'),
   pushAudioAuto: $<HTMLInputElement>('pushAudioAuto'),
+  micBadge: $('micBadge'),
+  micSink: $<HTMLSelectElement>('micSink'),
+  btnMicOn: $<HTMLButtonElement>('btnMicOn'),
+  btnMicOff: $<HTMLButtonElement>('btnMicOff'),
+  btnMicRefresh: $<HTMLButtonElement>('btnMicRefresh'),
+  micAuto: $<HTMLInputElement>('micAuto'),
+  cableLink: $<HTMLAnchorElement>('cableLink'),
   log: $('log'),
   btnClearLog: $<HTMLButtonElement>('btnClearLog'),
   loginOverlay: $('loginOverlay'),
@@ -75,7 +82,15 @@ const state: {
   pollToken: number;
 } = {
   token: null,
-  settings: { autoInject: true, pushSystemAudio: true, dictationLanguage: 'zh-CN', autoSubmit: false, minimizeToTray: true },
+  settings: {
+    autoInject: true,
+    pushSystemAudio: true,
+    dictationLanguage: 'zh-CN',
+    autoSubmit: false,
+    minimizeToTray: true,
+    micBridge: false,
+    micSinkId: '',
+  },
   pair: null,
   phoneConnected: false,
   facing: 'front',
@@ -140,12 +155,91 @@ const link = new BridgeLink({
     els.stageEmpty.classList.add('hidden');
     void els.video.play().catch(() => undefined);
   },
+  onPhoneAudio: (stream) => {
+    phoneAudio.stream = stream;
+    void applyMicRoute();
+  },
   onData: (msg) => handleData(msg),
   onStats: (s) => {
     els.hud.textContent = `${s.width}×${s.height}  ${s.codec}  ${s.kbps} kbps  RTT ${s.rttMs}ms`;
   },
   onLog: (level, message) => log(level, message),
 });
+
+/* ------------------------------- phone microphone --------------------------- */
+
+/**
+ * Windows gives user-mode apps no way to invent an audio device — that needs a
+ * signed kernel driver. The workable trick is a virtual cable: the user installs
+ * the free VB-CABLE, we play the phone mic into "CABLE Input", and every app
+ * that records from "CABLE Output" hears the phone. We install and register
+ * nothing ourselves, and the audio never reaches the speakers (no feedback).
+ */
+const phoneAudio: { stream: MediaStream | null; el: HTMLAudioElement; active: boolean } = {
+  stream: null,
+  el: new Audio(),
+  active: false,
+};
+
+phoneAudio.el.autoplay = true;
+phoneAudio.el.volume = 1;
+
+async function refreshAudioOutputs(): Promise<void> {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter((d) => d.kind === 'audiooutput');
+    const previous = state.settings.micSinkId || els.micSink.value;
+    els.micSink.innerHTML = '';
+    if (!outputs.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '没有可用的输出设备（先装 VB-CABLE）';
+      els.micSink.appendChild(opt);
+      return;
+    }
+    for (const device of outputs) {
+      const opt = document.createElement('option');
+      opt.value = device.deviceId;
+      opt.textContent = device.label || '未命名输出设备';
+      els.micSink.appendChild(opt);
+    }
+    const cable = outputs.find((d) => /cable input/i.test(d.label));
+    els.micSink.value = previous || cable?.deviceId || outputs[0].deviceId;
+  } catch (err) {
+    log('warn', `枚举音频设备失败: ${(err as Error).message}`);
+  }
+}
+
+async function applyMicRoute(): Promise<void> {
+  const sinkId = state.settings.micSinkId || els.micSink.value;
+  if (!state.settings.micBridge || !sinkId || !phoneAudio.stream) {
+    stopMicRoute();
+    return;
+  }
+  try {
+    phoneAudio.el.srcObject = phoneAudio.stream;
+    // setSinkId is the whole trick: route the element to the virtual cable
+    // instead of the default speakers.
+    await (phoneAudio.el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }).setSinkId(sinkId);
+    await phoneAudio.el.play().catch(() => undefined);
+    phoneAudio.active = true;
+    setBadge(els.micBadge, '已接入', 'on');
+    const label = els.micSink.selectedOptions[0]?.textContent ?? '虚拟声卡';
+    log('ok', `手机麦克风已接入「${label}」，其他软件从 CABLE Output 录音即可`);
+  } catch (err) {
+    phoneAudio.active = false;
+    setBadge(els.micBadge, '失败', 'warn');
+    log('error', `接入虚拟声卡失败: ${(err as Error).message}`);
+  }
+}
+
+function stopMicRoute(): void {
+  if (!phoneAudio.active && !phoneAudio.el.srcObject) return;
+  phoneAudio.el.pause();
+  phoneAudio.el.srcObject = null;
+  phoneAudio.active = false;
+  setBadge(els.micBadge, '未启用', 'off');
+}
 
 function setPhoneState(connected: boolean): void {
   if (state.phoneConnected === connected) return;
@@ -157,10 +251,16 @@ function setPhoneState(connected: boolean): void {
   els.btnBack.disabled = !connected;
   els.btnTorch.disabled = !connected;
   els.btnSnapshot.disabled = !connected;
-  if (!connected) setBadge(els.audioBadge, '未推送', 'off');
+  if (!connected) {
+    setBadge(els.audioBadge, '未推送', 'off');
+    phoneAudio.stream = null;
+    stopMicRoute();
+  }
   if (connected) {
     void loadDevices();
+    void refreshAudioOutputs();
     if (state.settings.pushSystemAudio) void enableAudio();
+    if (state.settings.micBridge) void applyMicRoute();
   }
 }
 
@@ -410,6 +510,43 @@ function bindUi(): void {
     setBadge(els.audioBadge, '未推送', 'off');
   };
 
+  els.btnMicOn.onclick = async () => {
+    const sinkId = els.micSink.value;
+    if (!sinkId) {
+      log('warn', '没有可用的输出设备，请先安装 VB-CABLE');
+      return;
+    }
+    state.settings = await persist({ micBridge: true, micSinkId: sinkId });
+    await applyMicRoute();
+  };
+  els.btnMicOff.onclick = async () => {
+    state.settings = await persist({ micBridge: false });
+    stopMicRoute();
+  };
+  els.btnMicRefresh.onclick = () => void refreshAudioOutputs();
+  els.micAuto.onchange = async () => {
+    if (!els.micAuto.checked) {
+      await persist({ micBridge: false });
+      stopMicRoute();
+      return;
+    }
+    const sinkId = els.micSink.value || state.settings.micSinkId;
+    await persist({ micBridge: true, micSinkId: sinkId });
+    await applyMicRoute();
+  };
+  els.micSink.onchange = () => {
+    if (state.settings.micBridge) {
+      void persist({ micSinkId: els.micSink.value }).then((next) => {
+        state.settings = next;
+        void applyMicRoute();
+      });
+    }
+  };
+  els.cableLink.onclick = (ev) => {
+    ev.preventDefault();
+    void window.bridge.shell.open('https://vb-audio.com/Cable/');
+  };
+
   els.btnClearLog.onclick = () => {
     els.log.innerHTML = '';
   };
@@ -429,8 +566,9 @@ function bindUi(): void {
   });
 }
 
-async function persist(patch: Partial<DesktopSettings>): Promise<void> {
+async function persist(patch: Partial<DesktopSettings>): Promise<DesktopSettings> {
   state.settings = await window.bridge.settings.set(patch);
+  return state.settings;
 }
 
 function snapshot(): void {
@@ -465,6 +603,8 @@ async function main(): Promise<void> {
   els.autoInject.checked = state.settings.autoInject;
   els.autoSubmit.checked = state.settings.autoSubmit;
   els.pushAudioAuto.checked = state.settings.pushSystemAudio;
+  els.micAuto.checked = state.settings.micBridge;
+  void refreshAudioOutputs();
 
   if (!info.oauthConfigured) {
     els.btnGithub.disabled = true;

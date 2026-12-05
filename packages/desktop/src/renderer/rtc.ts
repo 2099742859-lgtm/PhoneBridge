@@ -24,6 +24,7 @@ export interface LinkHooks {
   onState: (state: LinkState, detail?: string) => void;
   onPeers: (peers: PeerLite[]) => void;
   onPhoneStream: (stream: MediaStream | null) => void;
+  onPhoneAudio: (stream: MediaStream | null) => void;
   onData: (msg: Record<string, unknown>) => void;
   onStats: (stats: { kbps: number; rttMs: number; width: number; height: number; codec: string }) => void;
   onLog: (level: 'info' | 'warn' | 'error' | 'ok', message: string) => void;
@@ -138,6 +139,7 @@ export class BridgeLink {
           this.closePeer();
           this.phonePeerId = '';
           this.hooks.onPhoneStream(null);
+          this.hooks.onPhoneAudio(null);
           this.hooks.onState('idle');
         }
         break;
@@ -184,10 +186,11 @@ export class BridgeLink {
         this.hooks.onPhoneStream(stream);
         this.hooks.onLog('ok', '已接收手机摄像头画面');
       } else {
-        // Phone microphone: keep the transceiver alive but do not play it back
-        // locally (that would create a feedback loop).
+        // Phone microphone. The renderer decides where it goes: nowhere
+        // (default), or into a virtual cable so other apps can pick it up as
+        // a real microphone. Playing it on the speakers would feed back.
         this.tuneReceiver(ev.receiver);
-        ev.track.enabled = false;
+        this.hooks.onPhoneAudio(ev.streams[0] ?? new MediaStream([ev.track]));
       }
     };
 
