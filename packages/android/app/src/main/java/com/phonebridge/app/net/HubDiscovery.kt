@@ -47,7 +47,7 @@ class HubDiscovery(
             }
         }
         listener = discovery
-        runCatching { nsd.discoverServices(Protocol.MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery) }
+        runCatching { nsd?.discoverServices(Protocol.MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery) }
             .onFailure { Log.w(TAG, "discoverServices: ${it.message}") }
     }
 

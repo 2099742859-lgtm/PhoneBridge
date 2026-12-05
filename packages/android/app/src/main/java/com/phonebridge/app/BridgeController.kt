@@ -42,6 +42,7 @@ data class UiState(
     val facing: String = "front",
     val torch: Boolean = false,
     val hasFlash: Boolean = false,
+    val micMuted: Boolean = false,
     val listening: Boolean = false,
     val partialText: String = "",
     val transcript: String = "",
