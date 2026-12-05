@@ -47,18 +47,23 @@ jobs:
           echo "platforms:"; ls "$SDK/platforms" 2>/dev/null || true
           echo "build-tools:"; ls "$SDK/build-tools" 2>/dev/null || true
 
+      # Caching only; the wrapper in packages/android pins the Gradle version.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
-      - name: Generate Gradle wrapper
-        working-directory: packages/android
-        run: gradle wrapper --gradle-version 8.9 --no-daemon
-
+      # The Gradle wrapper is committed to the repo. Generating it here with
+      # `gradle wrapper` forces a full plugin classpath resolution, which the
+      # shared runner IPs often get rate limited on (HTTP 429 from Maven
+      # Central). Keep it reproducible instead.
       - name: Build debug APK
         working-directory: packages/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon assembleDebug; then exit 0; fi
+            echo "::warning::attempt $attempt failed (often HTTP 429 from Maven Central), retrying"
+            sleep 30
+          done
+          exit 1
 
       - name: Build release APK (unsigned unless secrets are set)
         working-directory: packages/android
