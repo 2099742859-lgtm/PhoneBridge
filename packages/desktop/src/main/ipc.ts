@@ -16,7 +16,6 @@ import type {
   SessionInfo,
 } from '../shared/api';
 import { Settings } from './settings';
-import { typeText } from './input-injector';
 
 const run = promisify(execFile);
 
@@ -33,10 +32,30 @@ interface Deps {
   emit: (event: { type: string; payload?: unknown }) => void;
 }
 
-/** Runs a command elevated. Returns false when the user dismisses the UAC prompt. */
+/** Compares dot-separated versions; returns >0 when `a` is newer. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.\-]/).map((s) => Number.parseInt(s, 10) || 0);
+  const pb = b.split(/[.\-]/).map((s) => Number.parseInt(s, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Runs a command elevated. Returns false when the user dismisses the UAC prompt
+ * or the command itself fails (exit code is propagated via -PassThru).
+ *
+ * PowerShell's Start-Process joins -ArgumentList with spaces and does NOT
+ * auto-quote elements, so an argument containing a space (like
+ * `name=PhoneBridge LAN`) would silently split into two arguments. We join the
+ * args into one pre-quoted string instead, and use `exit $p.ExitCode` so a
+ * failing netsh no longer reports success.
+ */
 async function runElevated(file: string, args: string[]): Promise<boolean> {
-  const list = args.map((a) => `'${a.replace(/'/g, "''")}'`).join(',');
-  const script = `Start-Process -FilePath '${file}' -ArgumentList @(${list}) -Verb RunAs -Wait`;
+  const argString = args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ');
+  const script = `$p = Start-Process -FilePath '${file}' -ArgumentList '${argString}' -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
   try {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
     return true;
@@ -107,7 +126,7 @@ async function installVbCable(): Promise<{ ok: boolean; message: string }> {
 }
 
 export function registerIpc(deps: Deps): void {
-  const { handle, settings } = deps;
+  const { handle, settings, version } = deps;
   const base = () => `http://127.0.0.1:${handle.port}`;
 
   const api = async <T>(path: string, init?: RequestInit & { token?: string }): Promise<T> => {
@@ -210,11 +229,6 @@ export function registerIpc(deps: Deps): void {
   });
 
   /* ---------------------------------- input --------------------------------- */
-
-  ipcMain.handle('input:type', async (_e, text: string) => {
-    const s = settings.get();
-    return typeText(text, { submit: s.autoSubmit });
-  });
 
   ipcMain.handle('input:copy', (_e, text: string) => {
     clipboard.writeText(text);
@@ -366,6 +380,24 @@ export function registerIpc(deps: Deps): void {
     };
   }
 
+  ipcMain.handle('update:check', async (): Promise<{ available: boolean; version: string }> => {
+    // Silent-fail by design: the app promises to work fully offline, so a
+    // failed check (no network, GitHub blocked) must never surface an error.
+    try {
+      const res = await fetch('https://api.github.com/repos/2099742859-lgtm/PhoneBridge/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'PhoneBridge-Desktop' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return { available: false, version: version };
+      const json = (await res.json()) as { tag_name?: string };
+      const latest = String(json.tag_name ?? '').replace(/^v/, '');
+      if (!latest) return { available: false, version: version };
+      return { available: compareVersions(latest, version) > 0, version: latest };
+    } catch {
+      return { available: false, version: version };
+    }
+  });
+
   ipcMain.handle('diag:run', async (): Promise<DiagReport> => {
     const items: DiagItem[] = [];
     items.push(checkAddresses());
@@ -379,22 +411,25 @@ export function registerIpc(deps: Deps): void {
 
   ipcMain.handle('diag:fix', async (_e, kind: string): Promise<{ ok: boolean; message: string }> => {
     if (kind === 'open-firewall') {
-      const ok = await runElevated('netsh', [
-        'advfirewall',
-        'firewall',
-        'add',
-        'rule',
-        `name=${FIREWALL_RULE}`,
-        'dir=in',
-        'action=allow',
-        'protocol=TCP',
-        `localport=${handle.port}`,
-        'profile=private,domain',
-      ]);
-      return {
-        ok,
-        message: ok ? `已放行 TCP ${handle.port}（专用/域网络）` : '需要管理员权限，你取消了授权',
-      };
+      // TCP carries REST + WebSocket; UDP carries WebRTC media (audio/video
+      // P2P). profile=any so public-network PCs are covered too.
+      const addRule = (protocol: 'TCP' | 'UDP') =>
+        runElevated('netsh', [
+          'advfirewall',
+          'firewall',
+          'add',
+          'rule',
+          `name=${FIREWALL_RULE}`,
+          'dir=in',
+          'action=allow',
+          `protocol=${protocol}`,
+          `localport=${handle.port}`,
+          'profile=any',
+        ]);
+      const tcpOk = await addRule('TCP');
+      if (!tcpOk) return { ok: false, message: '需要管理员权限，你取消了授权' };
+      await addRule('UDP');
+      return { ok: true, message: `已放行 TCP/UDP ${handle.port}（含公用网络）` };
     }
     if (kind === 'install-vcam') {
       const dlls = findVcamDlls();

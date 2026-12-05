@@ -28,8 +28,7 @@
             <select id="pairHost" title="手机能连上的网卡地址"></select>
             <button class="ghost small" id="btnCopyUrl" title="复制地址">复制</button>
           </div>
-          <div class="url" id="pairUrl">—</div>
-          <button class="primary" id="btnNewCode">生成新配对码</button>
+          <button class="primary wide" id="btnNewCode">生成新配对码</button>
         </section>
 
         <section class="panel">
@@ -46,7 +45,7 @@
             <button class="ghost small" id="btnDiag">开始检查</button>
           </h3>
           <ul class="diag" id="diagList">
-            <li class="muted small">连不上时先点这里，会逐项检查地址、防火墙、虚拟摄像头。</li>
+            <li class="muted small">连不上时点这里，逐项检查地址、防火墙、虚拟摄像头。</li>
           </ul>
         </section>
 
@@ -54,6 +53,10 @@
           <span class="badge off" id="connBadge">未连接</span>
           <span class="muted small" id="hubInfo"></span>
         </div>
+        <button class="update" id="updateBar" hidden>
+          <span id="updateText">发现新版本</span>
+          <b>去下载</b>
+        </button>
       </aside>
 
       <main class="main">
@@ -77,28 +80,6 @@
         <section class="side">
           <div class="card">
             <header>
-              <h3>语音输入</h3>
-              <span class="badge off" id="dictBadge">手机未连接</span>
-            </header>
-            <textarea id="dictText" placeholder="在手机端点「语音输入」，识别结果会实时出现在这里…"></textarea>
-            <div class="live" id="liveText"></div>
-            <div class="row">
-              <label class="check"><input type="checkbox" id="autoInject" /> 自动输入到当前窗口</label>
-              <label class="check"><input type="checkbox" id="autoSubmit" /> 说完自动回车</label>
-            </div>
-            <div class="row">
-              <button class="primary" id="btnVoiceStart">手机开始听写</button>
-              <button id="btnVoiceStop">停止</button>
-            </div>
-            <div class="row">
-              <button id="btnInject">发送到电脑</button>
-              <button id="btnCopy">复制</button>
-              <button class="ghost" id="btnClear">清空</button>
-            </div>
-          </div>
-
-          <div class="card">
-            <header>
               <h3>电脑声音 → 手机</h3>
               <span class="badge off" id="audioBadge">未推送</span>
             </header>
@@ -106,8 +87,8 @@
             <div class="row">
               <button class="primary" id="btnAudioOn">开始推送</button>
               <button id="btnAudioOff">停止</button>
+              <label class="check"><input type="checkbox" id="pushAudioAuto" /> 连上自动推</label>
             </div>
-            <label class="check"><input type="checkbox" id="pushAudioAuto" /> 手机连上后自动推送</label>
           </div>
 
           <div class="card">
@@ -116,17 +97,16 @@
               <span class="badge off" id="micBadge">未启用</span>
             </header>
             <p class="muted small">
-              手机麦克风要变成系统麦克风，需要一个虚拟声卡中转。装免费的
-              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>（左侧「连接自检」里可一键安装），
-              把手机麦克风灌进 <b>CABLE Input</b>，其他软件从 <b>CABLE Output</b> 录音即可。
+              手机当系统麦克风，需要虚拟声卡中转：自检面板可一键安装
+              <a href="https://vb-audio.com/Cable/" id="cableLink">VB-CABLE</a>。
+              输出选 <b>CABLE Input</b>，录音软件里选 <b>CABLE Output</b>。
             </p>
-            <select id="micSink"></select>
             <div class="row">
+              <select id="micSink"></select>
               <button class="primary" id="btnMicOn">启用</button>
               <button id="btnMicOff">停止</button>
-              <button class="ghost" id="btnMicRefresh">刷新设备</button>
             </div>
-            <label class="check"><input type="checkbox" id="micAuto" /> 手机连上后自动启用</label>
+            <label class="check"><input type="checkbox" id="micAuto" /> 连上自动启用</label>
           </div>
 
           <div class="card">
@@ -135,24 +115,17 @@
               <span class="badge off" id="vcamBadge">未启用</span>
             </header>
             <p class="muted small">
-              启用后，微信 / Zoom / OBS / Firefox / ffmpeg 的摄像头列表里会出现
-              <b>PhoneBridge Camera</b>。驱动已随安装包装好并自动注册（64 位 + 32 位），无需手动操作。
+              启用后，微信 / Zoom / OBS / Firefox 里会出现 <b>PhoneBridge Camera</b>。
+              驱动已随安装包注册（64 + 32 位）。
             </p>
-            <details class="compat">
-              <summary>哪些软件看不到？点这里</summary>
-              <ul class="muted small">
-                <li><b>Windows「相机」应用</b>：看不到。它读的是 Media Foundation / Frame Server 设备，而用户态虚拟摄像头只有 Win11 build 22000+ 才支持。这是系统限制，不是驱动问题。</li>
-                <li><b>设置 → 相机</b>：同上，不会出现在设备列表里。</li>
-                <li><b>Chrome / Edge</b>：默认走 Media Foundation，看不到。在地址栏打开 <code>chrome://flags/#enable-media-foundation-video-capture</code> 设为 Disabled，重启浏览器即可回退到 DirectShow。</li>
-                <li><b>可以正常用</b>：微信、Zoom、OBS、Firefox、PotPlayer、ffmpeg、VLC。</li>
-              </ul>
-            </details>
             <div class="row">
               <button class="primary" id="btnVcamOn">启用</button>
               <button id="btnVcamOff">停止</button>
-              <button id="btnVcamInstall">重新注册驱动</button>
+              <button class="ghost" id="btnVcamInstall">重新注册</button>
             </div>
-            <p class="muted small" id="vcamHint">帧流地址：http://127.0.0.1:8789/frame.jpg</p>
+            <p class="muted small">
+              Windows「相机」应用与 Chrome 看不到 DirectShow 设备，属系统限制；用微信 / Zoom / OBS 验证。
+            </p>
           </div>
 
           <div class="card log-card">

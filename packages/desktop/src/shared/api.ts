@@ -49,10 +49,7 @@ export interface PairCode {
 }
 
 export interface DesktopSettings {
-  autoInject: boolean;
   pushSystemAudio: boolean;
-  dictationLanguage: 'zh-CN' | 'en-US';
-  autoSubmit: boolean;
   minimizeToTray: boolean;
   /** Route the phone microphone into a virtual cable so apps see it as a mic. */
   micBridge: boolean;
@@ -97,7 +94,6 @@ export interface BridgeApi {
     revoke(id: string): Promise<void>;
   };
   input: {
-    type(text: string): Promise<{ ok: boolean; error?: string }>;
     copy(text: string): Promise<void>;
   };
   settings: {
@@ -117,6 +113,10 @@ export interface BridgeApi {
     setAlwaysOnTop(flag: boolean): void;
     setZoom(factor: number): Promise<number>;
     getZoom(): Promise<number>;
+  };
+  update: {
+    /** Checks GitHub Releases for a newer version. */
+    check(): Promise<{ available: boolean; version: string }>;
   };
   onHubEvent(cb: (event: { type: string; payload?: unknown }) => void): () => void;
 }

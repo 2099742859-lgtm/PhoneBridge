@@ -279,6 +279,31 @@ body {
   flex: none;
 }
 
+button.wide {
+  width: 100%;
+  margin-top: 9px;
+}
+
+.update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.update b {
+  color: var(--accent-2);
+  white-space: nowrap;
+}
+
 /* --------------------------------- main -------------------------------- */
 
 .main {
@@ -434,26 +459,6 @@ body {
   color: #4ade80;
 }
 
-textarea {
-  width: 100%;
-  min-height: 84px;
-  resize: vertical;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 10px;
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
-  outline: none;
-  user-select: text;
-}
-
-textarea:focus {
-  border-color: var(--accent);
-}
-
 select {
   width: 100%;
   background: var(--bg);
@@ -471,52 +476,14 @@ select:focus {
   border-color: var(--accent);
 }
 
+.row select {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
 .card a {
   color: var(--accent-2);
-}
-
-.compat {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 10px;
-  background: var(--bg);
-}
-
-.compat summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  outline: none;
-}
-
-.compat summary:hover {
-  color: var(--text);
-}
-
-.compat ul {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  line-height: 1.6;
-}
-
-.compat code {
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 11px;
-  background: var(--panel-2);
-  padding: 1px 5px;
-  border-radius: 5px;
-  word-break: break-all;
-}
-
-.live {
-  min-height: 16px;
-  font-size: 12px;
-  color: var(--accent-2);
-  opacity: 0.85;
-  user-select: text;
 }
 
 .row {

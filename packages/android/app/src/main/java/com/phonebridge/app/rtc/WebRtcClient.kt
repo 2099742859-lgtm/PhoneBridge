@@ -307,7 +307,10 @@ class WebRtcClient(
                 encoding.maxBitrateBps = quality.maxBitrateBps
                 encoding.maxFramerate = quality.fps
             }
-            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            // Resolution first: on a LAN there is bandwidth to spare, so under
+            // momentary CPU pressure keep the picture sharp and drop fps
+            // instead of going soft.
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
             val applied = sender.setParameters(params)
             Log.d(TAG, "bitrate ${quality.label} ${quality.minBitrateBps}..${quality.maxBitrateBps} applied=$applied")
         }.onFailure { Log.w(TAG, "applyVideoBitrate: ${it.message}") }

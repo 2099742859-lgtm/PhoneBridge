@@ -29,6 +29,8 @@ const els = {
   btnDiag: $<HTMLButtonElement>('btnDiag'),
   connBadge: $('connBadge'),
   hubInfo: $('hubInfo'),
+  updateBar: $<HTMLButtonElement>('updateBar'),
+  updateText: $('updateText'),
   video: $<HTMLVideoElement>('remoteVideo'),
   stageEmpty: $('stageEmpty'),
   hud: $('hud'),
@@ -38,16 +40,6 @@ const els = {
   btnMirror: $<HTMLButtonElement>('btnMirror'),
   btnSnapshot: $<HTMLButtonElement>('btnSnapshot'),
   btnFullscreen: $<HTMLButtonElement>('btnFullscreen'),
-  dictBadge: $('dictBadge'),
-  dictText: $<HTMLTextAreaElement>('dictText'),
-  liveText: $('liveText'),
-  autoInject: $<HTMLInputElement>('autoInject'),
-  autoSubmit: $<HTMLInputElement>('autoSubmit'),
-  btnVoiceStart: $<HTMLButtonElement>('btnVoiceStart'),
-  btnVoiceStop: $<HTMLButtonElement>('btnVoiceStop'),
-  btnInject: $<HTMLButtonElement>('btnInject'),
-  btnCopy: $<HTMLButtonElement>('btnCopy'),
-  btnClear: $<HTMLButtonElement>('btnClear'),
   audioBadge: $('audioBadge'),
   btnAudioOn: $<HTMLButtonElement>('btnAudioOn'),
   btnAudioOff: $<HTMLButtonElement>('btnAudioOff'),
@@ -82,10 +74,7 @@ const state: {
   manualZoom: number | null;
 } = {
   settings: {
-    autoInject: true,
     pushSystemAudio: true,
-    dictationLanguage: 'zh-CN',
-    autoSubmit: false,
     minimizeToTray: true,
     micBridge: false,
     micSinkId: '',
@@ -340,9 +329,6 @@ function stopMicRoute(): void {
 function setPhoneState(connected: boolean): void {
   if (state.phoneConnected === connected) return;
   state.phoneConnected = connected;
-  setBadge(els.dictBadge, connected ? '手机已连接' : '手机未连接', connected ? 'on' : 'off');
-  els.btnVoiceStart.disabled = !connected;
-  els.btnVoiceStop.disabled = !connected;
   els.btnFront.disabled = !connected;
   els.btnBack.disabled = !connected;
   els.btnTorch.disabled = !connected;
@@ -362,25 +348,6 @@ function setPhoneState(connected: boolean): void {
 
 function handleData(msg: Record<string, unknown>): void {
   switch (msg.type) {
-    case 'stt': {
-      const text = String(msg.text ?? '').trim();
-      const final = Boolean(msg.final);
-      if (!final) {
-        els.liveText.textContent = text;
-        return;
-      }
-      els.liveText.textContent = '';
-      if (!text) return;
-      const current = els.dictText.value;
-      els.dictText.value = current ? `${current}${/[。！？，、；：,.!?;:]$/.test(current) ? '' : ' '}${text}` : text;
-      els.dictText.scrollTop = els.dictText.scrollHeight;
-      if (state.settings.autoInject) {
-        void window.bridge.input.type(text).then((r) => {
-          if (!r.ok) log('error', `输入失败: ${r.error ?? 'unknown'}`);
-        });
-      }
-      break;
-    }
     case 'camera': {
       const facing = String(msg.facing ?? 'front') as 'front' | 'back';
       state.facing = facing;
@@ -597,8 +564,6 @@ function bindUi(): void {
   els.btnRefreshDevices.onclick = () => void loadDevices();
   els.btnDiag.onclick = () => void runDiag();
 
-  els.autoInject.onchange = () => void persist({ autoInject: els.autoInject.checked });
-  els.autoSubmit.onchange = () => void persist({ autoSubmit: els.autoSubmit.checked });
   els.pushAudioAuto.onchange = () => void persist({ pushSystemAudio: els.pushAudioAuto.checked });
 
   els.btnFront.onclick = () => link.sendControl('camera.facing', 'front');
@@ -613,27 +578,6 @@ function bindUi(): void {
     const stage = document.querySelector('.stage');
     if (document.fullscreenElement) void document.exitFullscreen();
     else void stage?.requestFullscreen?.();
-  };
-
-  els.btnVoiceStart.onclick = () => {
-    link.sendControl('voice.start');
-    log('info', '已请求手机开始听写');
-  };
-  els.btnVoiceStop.onclick = () => link.sendControl('voice.stop');
-
-  els.btnInject.onclick = async () => {
-    const text = els.dictText.value.trim();
-    if (!text) return;
-    const res = await window.bridge.input.type(text);
-    log(res.ok ? 'ok' : 'error', res.ok ? '已输入到当前窗口' : `输入失败: ${res.error}`);
-  };
-  els.btnCopy.onclick = async () => {
-    await window.bridge.input.copy(els.dictText.value);
-    log('info', '已复制到剪贴板');
-  };
-  els.btnClear.onclick = () => {
-    els.dictText.value = '';
-    els.liveText.textContent = '';
   };
 
   els.btnAudioOn.onclick = () => void enableAudio();
@@ -702,6 +646,10 @@ function bindUi(): void {
     els.log.innerHTML = '';
   };
 
+  els.updateBar.onclick = () => {
+    void window.bridge.shell.open('https://github.com/2099742859-lgtm/PhoneBridge/releases/latest');
+  };
+
   window.bridge.onHubEvent((ev) => {
     if (ev.type === 'peer.joined') void loadDevices();
     if (ev.type === 'fatal') log('error', `主进程异常: ${String(ev.payload)}`);
@@ -747,8 +695,6 @@ async function main(): Promise<void> {
   renderAddresses(info.addresses, info.localAddress);
 
   state.settings = await window.bridge.settings.get();
-  els.autoInject.checked = state.settings.autoInject;
-  els.autoSubmit.checked = state.settings.autoSubmit;
   els.pushAudioAuto.checked = state.settings.pushSystemAudio;
   els.micAuto.checked = state.settings.micBridge;
   els.vcamBadge.textContent = state.settings.virtualCam ? '等待手机' : '未启用';
@@ -783,6 +729,15 @@ async function main(): Promise<void> {
 
   // Run the self-check once so problems are visible immediately.
   void runDiag();
+
+  // Update check — silent when offline, the app keeps working without it.
+  void window.bridge.update.check().then((u) => {
+    if (u.available) {
+      els.updateText.textContent = `发现新版本 v${u.version}`;
+      els.updateBar.hidden = false;
+      log('ok', `发现新版本 v${u.version}，点左下角「去下载」更新`);
+    }
+  });
 }
 
 void main();

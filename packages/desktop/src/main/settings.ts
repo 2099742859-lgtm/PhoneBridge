@@ -4,10 +4,7 @@ import type { Account } from '@phonebridge/server';
 import type { DesktopSettings } from '../shared/api';
 
 const DEFAULTS: DesktopSettings = {
-  autoInject: true,
   pushSystemAudio: true,
-  dictationLanguage: 'zh-CN',
-  autoSubmit: false,
   minimizeToTray: true,
   micBridge: false,
   micSinkId: '',

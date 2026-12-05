@@ -34,6 +34,38 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
 
+/**
+ * Opus defaults to a mono, speech-tuned profile (~32 kbps). For LAN streaming
+ * we want the music profile: full stereo, FEC and a much higher ceiling.
+ * Munging the fmtp line on our own SDP is the reliable way to opt in — the
+ * remote side honours whatever we declare here.
+ */
+function withStereoOpus(desc: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  const sdp = desc.sdp;
+  if (!sdp) return desc;
+  // Opus payload types come from the rtpmap line, not the fmtp line.
+  const pts = new Set<string>();
+  const ptRegex = /a=rtpmap:(\d+) opus\/48000\/2/g;
+  let m: RegExpExecArray | null;
+  while ((m = ptRegex.exec(sdp))) pts.add(m[1]!);
+  if (!pts.size) return desc;
+  const patched = sdp
+    .split('\r\n')
+    .map((line) => {
+      const fm = line.match(/^a=fmtp:(\d+) (.+)$/);
+      if (fm && pts.has(fm[1]!)) {
+        let params = fm[2]!;
+        if (!/stereo=/.test(params)) {
+          params += ';stereo=1;sprop-stereo=1;useinbandfec=1;maxaveragebitrate=256000';
+        }
+        return `a=fmtp:${fm[1]} ${params}`;
+      }
+      return line;
+    })
+    .join('\r\n');
+  return { ...desc, sdp: patched };
+}
+
 export class BridgeLink {
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
@@ -218,7 +250,9 @@ export class BridgeLink {
     this.bindDataChannel(dc);
 
     const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
+    // Opus defaults to mono speech at ~32 kbps. Stereo + high bitrate makes
+    // both directions sound like music instead of a phone call.
+    await pc.setLocalDescription(withStereoOpus(offer));
     this.send({ type: 'signal', to: peerId, kind: 'offer', payload: pc.localDescription?.toJSON() });
     this.hooks.onLog('info', '已发送 SDP offer，等待手机应答');
   }
@@ -241,7 +275,7 @@ export class BridgeLink {
           if (target) await target.sender.replaceTrack(track);
         }
         const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
+        await pc.setLocalDescription(withStereoOpus(answer));
         this.send({ type: 'signal', to: this.phonePeerId, kind: 'answer', payload: pc.localDescription?.toJSON() });
       }
     } catch (err) {

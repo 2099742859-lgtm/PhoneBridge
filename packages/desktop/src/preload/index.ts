@@ -15,7 +15,6 @@ const api: BridgeApi = {
     revoke: (id) => ipcRenderer.invoke('devices:revoke', id),
   },
   input: {
-    type: (text) => ipcRenderer.invoke('input:type', text),
     copy: (text) => ipcRenderer.invoke('input:copy', text),
   },
   settings: {
@@ -35,6 +34,9 @@ const api: BridgeApi = {
     setAlwaysOnTop: (flag) => ipcRenderer.send('window:alwaysOnTop', flag),
     setZoom: (factor) => ipcRenderer.invoke('window:setZoom', factor),
     getZoom: () => ipcRenderer.invoke('window:getZoom'),
+  },
+  update: {
+    check: () => ipcRenderer.invoke('update:check'),
   },
   onHubEvent: (cb) => {
     const listener = (_event: unknown, payload: { type: string; payload?: unknown }) => cb(payload);
