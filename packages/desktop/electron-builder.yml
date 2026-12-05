@@ -2,6 +2,11 @@ appId: com.phonebridge.desktop
 productName: PhoneBridge
 copyright: Copyright © 2026 PhoneBridge contributors
 
+# electron-builder only looks for node_modules/electron inside this package, but
+# npm workspaces hoists it to the repo root, so the version must be pinned here.
+# Keep this in sync with the "electron" devDependency above.
+electronVersion: 33.4.11
+
 directories:
   output: release
   buildResources: assets
