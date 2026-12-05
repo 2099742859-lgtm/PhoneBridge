@@ -76,12 +76,35 @@ jobs:
           PHONEBRIDGE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           PHONEBRIDGE_KEYSTORE_TYPE: PKCS12
         run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/gradle.log"
+          ok=0
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon assembleRelease; then exit 0; fi
+            if ./gradlew --no-daemon assembleRelease --console=plain 2>&1 | tee "$LOG"; then
+              ok=1
+              break
+            fi
             echo "::warning::attempt $attempt failed (often HTTP 429 from Maven Central), retrying"
-            sleep 30
+            sleep 20
           done
-          exit 1
+          if [ "$ok" -ne 1 ]; then
+            # The job log needs repository admin rights to read, so the real
+            # failure is echoed as step annotations — that is the only output
+            # visible to someone without push/admin access.
+            echo "::error::gradle assembleRelease failed after 3 attempts; captured diagnostics:"
+            grep -nE "^e: |^w: .*(error|unresolved)|FAILURE:|What went wrong|> Task .*FAILED|Caused by|Could not (resolve|download|GET)" "$LOG" \
+              | tail -40 | while IFS= read -r line; do printf '::error::%s\n' "$line"; done
+            exit 1
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: ${{ runner.temp }}/gradle.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Rename APK
         working-directory: packages/android/app/build/outputs/apk/release
