@@ -1,6 +1,6 @@
 import type { AddressInfo, AppInfo, BridgeApi, DesktopSettings, DeviceInfo, DiagItem, PairCode } from '../shared/api';
 import { BridgeLink, type LinkState, type PeerLite } from './rtc';
-import { VirtualCamPump } from './vcam';
+import { IdleFramePainter, VirtualCamPump } from './vcam';
 
 declare global {
   interface Window {
@@ -246,6 +246,11 @@ const vcamPump = new VirtualCamPump(els.video, (text, ok) => {
   setBadge(els.vcamBadge, text, ok ? 'on' : 'off');
 });
 
+// Keeps the virtual camera readable while no phone is attached (see vcam.ts).
+const idleFrame = new IdleFramePainter((text, ok) => {
+  setBadge(els.vcamBadge, text, ok ? 'on' : 'off');
+});
+
 /* ----------------------------------- link ---------------------------------- */
 
 const link = new BridgeLink({
@@ -273,8 +278,12 @@ const link = new BridgeLink({
       els.stageEmpty.classList.remove('hidden');
       els.hud.textContent = '';
       vcamPump.stop();
+      // Don't let the virtual camera go dark: other apps would read that as
+      // "device unavailable" rather than "nothing to show yet".
+      if (state.settings.virtualCam) idleFrame.start();
       return;
     }
+    idleFrame.stop();
     els.video.srcObject = stream;
     els.video.classList.add('visible');
     els.stageEmpty.classList.add('hidden');
@@ -763,16 +772,21 @@ function bindUi(): void {
   };
 
   els.btnVcamOn.onclick = async () => {
-    if (!els.video.srcObject) {
-      log('warn', '手机还没连上，先让画面出来再启用虚拟摄像头');
-      return;
-    }
     await persist({ virtualCam: true });
-    vcamPump.start();
-    log('ok', '虚拟摄像头已启用，其他软件里选「PhoneBridge Camera」');
+    if (els.video.srcObject) {
+      vcamPump.start();
+      log('ok', '虚拟摄像头已启用，其他软件里选「PhoneBridge Camera」');
+    } else {
+      // Enabling before the phone is connected is fine now: the pump keeps the
+      // pin alive with a "等待手机连接" card instead of returning nothing.
+      idleFrame.start();
+      log('info', '虚拟摄像头已启用（手机还没连上，先输出「等待手机连接」画面）');
+    }
   };
   els.btnVcamOff.onclick = async () => {
     vcamPump.stop();
+    idleFrame.stop();
+    setBadge(els.vcamBadge, '未启用', 'off');
     await persist({ virtualCam: false });
   };
   els.btnVcamInstall.onclick = async () => {
@@ -849,6 +863,9 @@ async function main(): Promise<void> {
   els.pushAudioAuto.checked = state.settings.pushSystemAudio;
   els.micAuto.checked = state.settings.micBridge;
   els.vcamBadge.textContent = state.settings.virtualCam ? '等待手机' : '未启用';
+  // Restore the idle feed so a consumer that was already pointing at
+  // PhoneBridge Camera doesn't see the device vanish across a restart.
+  if (state.settings.virtualCam) idleFrame.start();
 
   // Restore the saved zoom, or fit the window on first launch.
   if (state.settings.uiScale > 0) {
