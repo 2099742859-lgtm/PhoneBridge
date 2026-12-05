@@ -1,0 +1,43 @@
+# dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# build output
+dist/
+out/
+build/
+release/
+*.tsbuildinfo
+
+# electron-builder cache
+.cache/
+
+# android
+packages/android/.gradle/
+packages/android/build/
+packages/android/app/build/
+packages/android/local.properties
+packages/android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks
+!packages/android/gradle/wrapper/gradle-wrapper.jar
+
+# runtime data
+data/
+*.log
+logs/
+
+# env & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# os / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

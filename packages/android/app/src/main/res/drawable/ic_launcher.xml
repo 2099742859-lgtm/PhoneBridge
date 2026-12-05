@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- background -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- phone body -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42,22h24a8,8 0 0 1 8,8v48a8,8 0 0 1 -8,8h-24a8,8 0 0 1 -8,-8v-48a8,8 0 0 1 8,-8z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5" />
+
+    <!-- camera lens -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,54a11,11 0 1 0 22,0a11,11 0 1 0 -22,0z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,54a4,4 0 1 0 8,0a4,4 0 1 0 -8,0z" />
+</vector>

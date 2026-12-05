@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob:; connect-src 'self' ws: wss: http: https:; font-src 'self' data:;"
+    />
+    <title>PhoneBridge</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <div class="brand"><span class="dot" id="brandDot"></span> PhoneBridge</div>
+
+        <div class="account" id="account">
+          <img id="avatar" alt="" />
+          <div class="acc-text">
+            <div id="accName">未登录</div>
+            <div class="muted small" id="accSub">—</div>
+          </div>
+          <button class="ghost small" id="btnLogout">退出</button>
+        </div>
+
+        <section class="panel">
+          <h3>配对手机 <span class="muted small" id="pairTtl"></span></h3>
+          <div class="pair">
+            <div class="code" id="pairCode">------</div>
+            <img class="qr" id="pairQr" alt="配对二维码" />
+          </div>
+          <div class="url" id="pairUrl">—</div>
+          <button class="primary" id="btnNewCode">生成新配对码</button>
+        </section>
+
+        <section class="panel">
+          <h3>已配对设备</h3>
+          <ul class="devices" id="devices"></ul>
+        </section>
+
+        <div class="foot">
+          <span class="badge off" id="connBadge">未连接</span>
+          <span class="muted small" id="hubInfo"></span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <section class="stage">
+          <video id="remoteVideo" autoplay playsinline></video>
+          <div class="placeholder" id="stageEmpty">
+            <strong>等待手机连接</strong>
+            <span class="muted small">手机 App 输入左侧配对码，或直接扫码</span>
+          </div>
+          <div class="hud" id="hud"></div>
+          <div class="toolbar">
+            <button id="btnFront" title="切换到前置摄像头">前摄</button>
+            <button id="btnBack" title="切换到后置摄像头">后摄</button>
+            <button id="btnTorch" title="开关手电筒">手电筒</button>
+            <button id="btnMirror" title="水平镜像">镜像</button>
+            <button id="btnSnapshot" title="保存当前画面">截图</button>
+            <button id="btnFullscreen" title="全屏">全屏</button>
+          </div>
+        </section>
+
+        <section class="side">
+          <div class="card">
+            <header>
+              <h3>语音输入</h3>
+              <span class="badge off" id="dictBadge">手机未连接</span>
+            </header>
+            <textarea id="dictText" placeholder="在手机端点「语音输入」，识别结果会实时出现在这里…"></textarea>
+            <div class="live" id="liveText"></div>
+            <div class="row">
+              <label class="check"><input type="checkbox" id="autoInject" /> 自动输入到当前窗口</label>
+              <label class="check"><input type="checkbox" id="autoSubmit" /> 说完自动回车</label>
+            </div>
+            <div class="row">
+              <button class="primary" id="btnVoiceStart">手机开始听写</button>
+              <button id="btnVoiceStop">停止</button>
+            </div>
+            <div class="row">
+              <button id="btnInject">发送到电脑</button>
+              <button id="btnCopy">复制</button>
+              <button class="ghost" id="btnClear">清空</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <header>
+              <h3>电脑声音 → 手机</h3>
+              <span class="badge off" id="audioBadge">未推送</span>
+            </header>
+            <p class="muted small">把电脑正在播放的声音实时送到手机扬声器，可当无线音箱使用。</p>
+            <div class="row">
+              <button class="primary" id="btnAudioOn">开始推送</button>
+              <button id="btnAudioOff">停止</button>
+            </div>
+            <label class="check"><input type="checkbox" id="pushAudioAuto" /> 手机连上后自动推送</label>
+          </div>
+
+          <div class="card log-card">
+            <header>
+              <h3>运行日志</h3>
+              <button class="ghost small" id="btnClearLog">清空</button>
+            </header>
+            <pre id="log"></pre>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="overlay" id="loginOverlay">
+      <div class="login-card">
+        <h2>登录 PhoneBridge</h2>
+        <p class="muted small">用 GitHub 账号授权，配对码和已配对设备都会绑定到你的账号。</p>
+        <div id="loginStep1">
+          <button class="primary wide" id="btnGithub">使用 GitHub 登录</button>
+          <button class="ghost wide" id="btnLocal">跳过登录（本地模式）</button>
+          <p class="muted small" id="oauthHint"></p>
+        </div>
+        <div id="loginStep2" hidden>
+          <p class="small">在浏览器里打开 <span id="verifyUri" class="mono"></span> 并输入：</p>
+          <div class="usercode" id="userCode">----</div>
+          <button class="ghost wide" id="btnOpenVerify">重新打开授权页面</button>
+          <p class="muted small" id="loginStatus">等待授权…</p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

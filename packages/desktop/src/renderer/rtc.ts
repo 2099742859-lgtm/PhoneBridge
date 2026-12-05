@@ -1,0 +1,408 @@
+/**
+ * Desktop side of the WebRTC session.
+ *
+ * The desktop is always the *offerer*: it publishes three m-lines —
+ *   1. video  recvonly  ← the phone camera
+ *   2. audio  recvonly  ← the phone microphone (optional monitoring)
+ *   3. audio  sendonly  → the PC's system audio (loopback capture)
+ * so the phone only has to attach its camera/mic tracks to the offered
+ * transceivers and answer. This also makes reconnects trivial: whenever a phone
+ * peer shows up we simply create a fresh offer.
+ */
+
+export type LinkState = 'idle' | 'connecting' | 'signaling' | 'connected' | 'failed';
+
+export interface PeerLite {
+  peerId: string;
+  role: 'desktop' | 'phone';
+  name: string;
+  platform: string;
+  connectedAt: number;
+}
+
+export interface LinkHooks {
+  onState: (state: LinkState, detail?: string) => void;
+  onPeers: (peers: PeerLite[]) => void;
+  onPhoneStream: (stream: MediaStream | null) => void;
+  onData: (msg: Record<string, unknown>) => void;
+  onStats: (stats: { kbps: number; rttMs: number; width: number; height: number; codec: string }) => void;
+  onLog: (level: 'info' | 'warn' | 'error' | 'ok', message: string) => void;
+}
+
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
+
+export class BridgeLink {
+  private ws: WebSocket | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private dc: RTCDataChannel | null = null;
+  private displayStream: MediaStream | null = null;
+  private audioTrack: MediaStreamTrack | null = null;
+  private statsTimer: number | null = null;
+  private reconnectTimer: number | null = null;
+  private lastBytes = 0;
+  private lastTs = 0;
+  private manualClose = false;
+
+  peerId = '';
+  phonePeerId = '';
+  token = '';
+  port = 0;
+
+  constructor(private readonly hooks: LinkHooks) {}
+
+  /* --------------------------------- socket -------------------------------- */
+
+  connect(port: number, token: string): void {
+    this.port = port;
+    this.token = token;
+    this.manualClose = false;
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    this.closeSocket();
+    this.hooks.onState('connecting');
+    const platform = navigator.userAgent.includes('Win') ? 'windows' : navigator.userAgent.includes('Mac') ? 'macos' : 'linux';
+    const url = `ws://127.0.0.1:${this.port}/ws?token=${encodeURIComponent(this.token)}&name=${encodeURIComponent('电脑端')}&platform=${platform}`;
+    const ws = new WebSocket(url);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.hooks.onLog('info', '已连接本地中枢');
+    };
+
+    ws.onmessage = (ev) => this.handleMessage(ev.data as string);
+
+    ws.onerror = () => {
+      this.hooks.onLog('error', '与本地中枢的连接出错');
+    };
+
+    ws.onclose = (ev) => {
+      this.hooks.onState('idle', `socket closed (${ev.code})`);
+      if (this.manualClose) return;
+      this.reconnectTimer = window.setTimeout(() => this.openSocket(), 1500);
+    };
+  }
+
+  private closeSocket(): void {
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.onclose = null;
+      try {
+        this.ws.close();
+      } catch {
+        /* ignore */
+      }
+      this.ws = null;
+    }
+  }
+
+  private handleMessage(raw: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    switch (msg.type) {
+      case 'hello.ok': {
+        this.peerId = String(msg.peerId);
+        const peers = (msg.peers as PeerLite[]) ?? [];
+        this.hooks.onPeers(peers);
+        this.hooks.onLog('info', `信令就绪，当前在线 ${peers.length} 个设备`);
+        const phone = peers.find((p) => p.role === 'phone');
+        if (phone) void this.startSession(phone.peerId);
+        break;
+      }
+      case 'peers': {
+        const peers = (msg.peers as PeerLite[]) ?? [];
+        this.hooks.onPeers(peers);
+        break;
+      }
+      case 'peer.joined': {
+        const peer = msg.peer as PeerLite;
+        this.hooks.onLog('info', `手机「${peer.name}」已加入`);
+        if (peer.role === 'phone') void this.startSession(peer.peerId);
+        break;
+      }
+      case 'peer.left': {
+        const peer = msg.peer as PeerLite;
+        if (peer.peerId === this.phonePeerId) {
+          this.hooks.onLog('warn', `手机「${peer.name}」已断开`);
+          this.closePeer();
+          this.phonePeerId = '';
+          this.hooks.onPhoneStream(null);
+          this.hooks.onState('idle');
+        }
+        break;
+      }
+      case 'signal':
+        void this.handleSignal(String(msg.kind), msg.payload as Record<string, unknown>);
+        break;
+      case 'error':
+        this.hooks.onLog('error', `${String(msg.code)}: ${String(msg.message)}`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private send(msg: Record<string, unknown>): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  /* --------------------------------- session -------------------------------- */
+
+  async startSession(peerId: string): Promise<void> {
+    if (this.phonePeerId === peerId && this.pc && this.pc.connectionState !== 'failed') return;
+    this.phonePeerId = peerId;
+    this.closePeer();
+    this.hooks.onState('signaling');
+
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, bundlePolicy: 'max-bundle' });
+    this.pc = pc;
+
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+
+    const track = await this.ensureAudioTrack();
+    if (track && pc === this.pc) {
+      pc.addTransceiver(track, { direction: 'sendonly' });
+      this.hooks.onLog('ok', '系统声音回环已就绪');
+    }
+
+    pc.ontrack = (ev) => {
+      if (ev.track.kind === 'video') {
+        const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+        this.hooks.onPhoneStream(stream);
+        this.hooks.onLog('ok', '已接收手机摄像头画面');
+      } else {
+        // Phone microphone: keep the transceiver alive but do not play it back
+        // locally (that would create a feedback loop).
+        ev.track.enabled = false;
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      const state = pc.connectionState;
+      if (state === 'connected') {
+        this.hooks.onState('connected');
+        this.startStats();
+      } else if (state === 'failed' || state === 'disconnected') {
+        this.hooks.onState(state === 'failed' ? 'failed' : 'signaling', state);
+        this.stopStats();
+      }
+    };
+
+    pc.onicecandidate = (ev) => {
+      if (!ev.candidate) return;
+      this.send({ type: 'signal', to: peerId, kind: 'candidate', payload: ev.candidate.toJSON() });
+    };
+
+    const dc = pc.createDataChannel('ctl', { ordered: true });
+    this.bindDataChannel(dc);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    this.send({ type: 'signal', to: peerId, kind: 'offer', payload: pc.localDescription?.toJSON() });
+    this.hooks.onLog('info', '已发送 SDP offer，等待手机应答');
+  }
+
+  private async handleSignal(kind: string, payload: Record<string, unknown>): Promise<void> {
+    const pc = this.pc;
+    if (!pc) return;
+    try {
+      if (kind === 'answer') {
+        await pc.setRemoteDescription(payload as unknown as RTCSessionDescriptionInit);
+        this.hooks.onLog('info', '已收到 SDP answer');
+      } else if (kind === 'candidate' && payload) {
+        await pc.addIceCandidate(payload as unknown as RTCIceCandidateInit);
+      } else if (kind === 'offer') {
+        // Phone renegotiation (e.g. camera restart): answer and re-attach audio.
+        await pc.setRemoteDescription(payload as unknown as RTCSessionDescriptionInit);
+        const track = await this.ensureAudioTrack();
+        if (track) {
+          const target = pc.getTransceivers().find((t) => t.receiver.track.kind === 'audio' && t.direction === 'sendonly');
+          if (target) await target.sender.replaceTrack(track);
+        }
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        this.send({ type: 'signal', to: this.phonePeerId, kind: 'answer', payload: pc.localDescription?.toJSON() });
+      }
+    } catch (err) {
+      this.hooks.onLog('error', `信令处理失败: ${(err as Error).message}`);
+    }
+  }
+
+  private bindDataChannel(dc: RTCDataChannel): void {
+    this.dc = dc;
+    dc.onopen = () => this.hooks.onLog('ok', '数据通道已建立');
+    dc.onmessage = (ev) => {
+      try {
+        this.hooks.onData(JSON.parse(ev.data as string) as Record<string, unknown>);
+      } catch {
+        /* ignore malformed */
+      }
+    };
+    dc.onclose = () => {
+      if (this.dc === dc) this.dc = null;
+    };
+  }
+
+  closePeer(): void {
+    this.stopStats();
+    if (this.dc) {
+      try {
+        this.dc.close();
+      } catch {
+        /* ignore */
+      }
+      this.dc = null;
+    }
+    if (this.pc) {
+      this.pc.onconnectionstatechange = null;
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      try {
+        this.pc.close();
+      } catch {
+        /* ignore */
+      }
+      this.pc = null;
+    }
+  }
+
+  /* ------------------------------- system audio ----------------------------- */
+
+  async ensureAudioTrack(): Promise<MediaStreamTrack | null> {
+    if (this.audioTrack && this.audioTrack.readyState === 'live') return this.audioTrack;
+    try {
+      // Electron answers this with a screen source + `audio: 'loopback'`.
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const audio = stream.getAudioTracks()[0];
+      for (const vt of stream.getVideoTracks()) vt.stop();
+      if (!audio) {
+        this.hooks.onLog('warn', '没有拿到系统音频轨道（Linux 或系统权限不足），本次仅推送画面');
+        return null;
+      }
+      this.displayStream = stream;
+      this.audioTrack = audio;
+      audio.onended = () => {
+        this.audioTrack = null;
+        this.displayStream = null;
+        this.hooks.onLog('warn', '系统声音捕获已结束');
+      };
+      return audio;
+    } catch (err) {
+      this.hooks.onLog('warn', `系统声音捕获失败: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Attach or detach the loopback track on an established session. */
+  async setAudioEnabled(enabled: boolean): Promise<boolean> {
+    const pc = this.pc;
+    if (!pc) return false;
+    if (!enabled) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+      await sender?.replaceTrack(null);
+      this.hooks.onLog('info', '已停止向手机推送电脑声音');
+      return true;
+    }
+    const track = await this.ensureAudioTrack();
+    if (!track) return false;
+    const transceiver = pc.getTransceivers().find((t) => t.receiver.track.kind === 'audio' && t.direction === 'sendonly');
+    if (transceiver) {
+      await transceiver.sender.replaceTrack(track);
+    } else {
+      pc.addTransceiver(track, { direction: 'sendonly' });
+      // Renegotiate so the phone picks up the new m-line.
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      this.send({ type: 'signal', to: this.phonePeerId, kind: 'offer', payload: pc.localDescription?.toJSON() });
+    }
+    this.hooks.onLog('ok', '已开始向手机推送电脑声音');
+    return true;
+  }
+
+  stopAudio(): void {
+    this.audioTrack?.stop();
+    this.audioTrack = null;
+    this.displayStream = null;
+  }
+
+  /* --------------------------------- control -------------------------------- */
+
+  sendControl(action: string, value?: unknown): void {
+    if (this.dc?.readyState === 'open') {
+      this.dc.send(JSON.stringify({ type: 'cmd', action, value }));
+      return;
+    }
+    if (this.phonePeerId) this.send({ type: 'control', to: this.phonePeerId, action, value });
+  }
+
+  /* ---------------------------------- stats --------------------------------- */
+
+  private startStats(): void {
+    this.stopStats();
+    this.lastBytes = 0;
+    this.lastTs = performance.now();
+    this.statsTimer = window.setInterval(async () => {
+      const pc = this.pc;
+      if (!pc) return;
+      try {
+        const report = await pc.getStats();
+        let kbps = 0;
+        let width = 0;
+        let height = 0;
+        let codec = '';
+        let rttMs = 0;
+        report.forEach((s) => {
+          if (s.type === 'inbound-rtp' && s.kind === 'video') {
+            const bytes = Number(s.bytesReceived ?? 0);
+            const now = performance.now();
+            if (this.lastBytes > 0 && now > this.lastTs) {
+              kbps = ((bytes - this.lastBytes) * 8) / (now - this.lastTs);
+            }
+            this.lastBytes = bytes;
+            this.lastTs = now;
+            width = Number(s.frameWidth ?? 0);
+            height = Number(s.frameHeight ?? 0);
+            if (s.codecId) {
+              const c = report.get(s.codecId);
+              codec = String(c?.mimeType ?? '').replace('video/', '');
+            }
+          }
+          if (s.type === 'candidate-pair' && s.state === 'succeeded' && s.currentRoundTripTime) {
+            rttMs = Math.round(Number(s.currentRoundTripTime) * 1000);
+          }
+        });
+        this.hooks.onStats({ kbps: Math.round(kbps), rttMs, width, height, codec });
+      } catch {
+        /* ignore */
+      }
+    }, 2000);
+  }
+
+  private stopStats(): void {
+    if (this.statsTimer) {
+      window.clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+  }
+
+  /* --------------------------------- teardown ------------------------------- */
+
+  destroy(): void {
+    this.manualClose = true;
+    this.closePeer();
+    this.stopAudio();
+    this.closeSocket();
+  }
+}

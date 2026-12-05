@@ -1,0 +1,4 @@
+-keep class org.webrtc.** { *; }
+-keep class com.phonebridge.app.** { *; }
+-dontwarn org.webrtc.**
+-dontwarn org.chromium.**

@@ -1,0 +1,1 @@
+Place app-debug.apk here (or let CI copy it) to serve it from the hub landing page.

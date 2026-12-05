@@ -1,0 +1,25 @@
+{
+  "name": "phonebridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Turn an Android phone into a wireless camera, speaker and microphone for your PC over the local network.",
+  "license": "MIT",
+  "author": "PhoneBridge contributors",
+  "workspaces": [
+    "packages/server",
+    "packages/desktop"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w @phonebridge/server && npm run build -w @phonebridge/desktop",
+    "start": "npm run start -w @phonebridge/desktop",
+    "dev": "npm run build && npm run start",
+    "dist": "npm run build && npm run dist -w @phonebridge/desktop",
+    "dist:win": "npm run build && npm run dist:win -w @phonebridge/desktop",
+    "typecheck": "npm run typecheck -w @phonebridge/server && npm run typecheck -w @phonebridge/desktop",
+    "android:debug": "cd packages/android && gradle assembleDebug",
+    "android:wrapper": "cd packages/android && gradle wrapper --gradle-version 8.9"
+  }
+}

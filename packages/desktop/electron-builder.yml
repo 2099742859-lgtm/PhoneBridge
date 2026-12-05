@@ -1,0 +1,63 @@
+appId: com.phonebridge.desktop
+productName: PhoneBridge
+copyright: Copyright © 2026 PhoneBridge contributors
+
+directories:
+  output: release
+  buildResources: assets
+
+# Everything is bundled by esbuild, so no node_modules ship with the app.
+files:
+  - "dist/**/*"
+  - "assets/**/*"
+  - "!node_modules/**/*"
+  - "package.json"
+
+extraResources:
+  - from: "public"
+    to: "public"
+    filter: ["**/*"]
+  - from: "assets/github-client-id.txt"
+    to: "github-client-id.txt"
+
+npmRebuild: false
+buildDependenciesFromSource: false
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: assets/icon.png
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: PhoneBridge
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.utilities
+  icon: assets/icon.png
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: PhoneBridge receives the camera stream from your phone.
+    NSMicrophoneUsageDescription: PhoneBridge can monitor the phone microphone.
+    NSAudioCaptureUsageDescription: PhoneBridge forwards system audio to your phone.
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Utility
+  icon: assets/icon.png
+  maintainer: PhoneBridge contributors
