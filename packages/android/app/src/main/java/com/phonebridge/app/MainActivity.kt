@@ -3,6 +3,7 @@ package com.phonebridge.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,6 +56,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.phonebridge.app.rtc.VideoQuality
+import com.phonebridge.app.net.UpdateChecker
 import com.phonebridge.app.ui.PhoneBridgeTheme
 import com.phonebridge.app.util.Protocol
 import org.webrtc.EglBase
@@ -222,6 +224,14 @@ private fun SetupScreen(controller: BridgeController, state: UiState) {
                     Text(if (state.phase == Phase.CONNECTING) "连接中…" else "连接")
                 }
 
+                // Escape hatch: a restored session that never reaches the hub
+                // used to leave the button disabled forever with no exit.
+                if (state.phase == Phase.CONNECTING) {
+                    TextButton(onClick = controller::unpair, modifier = Modifier.fillMaxWidth()) {
+                        Text("一直连不上？清除配对并重新输入", fontSize = 12.sp)
+                    }
+                }
+
                 state.error?.let { message ->
                     Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
@@ -248,6 +258,29 @@ private fun SetupScreen(controller: BridgeController, state: UiState) {
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        state.latestVersion?.let { version ->
+            val context = LocalContext.current
+            TextButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.RELEASES_PAGE))
+                    runCatching { context.startActivity(intent) }
+                },
+            ) {
+                Text("发现新版本 v$version，点此下载", fontSize = 12.sp)
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "v${Protocol.VERSION} · 局域网内运行",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = controller::checkUpdate) { Text("检查更新", fontSize = 11.sp) }
+        }
+
         Spacer(Modifier.height(8.dp))
     }
 }

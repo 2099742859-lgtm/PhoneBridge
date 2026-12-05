@@ -8,6 +8,7 @@ import android.util.Log
 import com.phonebridge.app.net.DiscoveredHub
 import com.phonebridge.app.net.HubDiscovery
 import com.phonebridge.app.net.PairingApi
+import com.phonebridge.app.net.UpdateChecker
 import com.phonebridge.app.rtc.EncoderProbe
 import com.phonebridge.app.rtc.VideoQuality
 import com.phonebridge.app.rtc.WebRtcClient
@@ -55,6 +56,9 @@ data class UiState(
     val desktopOnline: Boolean = false,
     val connected: Boolean = false,
     val status: String = "未连接",
+    /** Set when GitHub reports a release newer than Protocol.VERSION. */
+    val latestVersion: String? = null,
+    val updateChecked: Boolean = false,
 )
 
 /**
@@ -197,7 +201,31 @@ class BridgeController(private val app: Application) {
                     status = "正在连接电脑…",
                 )
             }
-            connectSocket()
+            // A reinstalled desktop regenerates its signing secret, so the saved
+            // token can be dead on arrival. Probe it first — otherwise the app
+            // sits on "连接中…" forever with no way forward.
+            scope.launch {
+                val probe = withContext(Dispatchers.IO) { PairingApi.probeSession(host, port, token) }
+                if (probe == PairingApi.SessionProbe.UNAUTHORIZED) {
+                    handleUnpaired("配对已失效（电脑端重装或数据结构变化），请重新输入配对码")
+                } else {
+                    connectSocket()
+                }
+            }
+        }
+        checkUpdate()
+    }
+
+    /** Asks GitHub for the newest release; silent when offline. */
+    fun checkUpdate() {
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) { UpdateChecker.latestVersion() }
+            _state.update {
+                it.copy(
+                    updateChecked = true,
+                    latestVersion = latest?.takeIf { v -> UpdateChecker.compare(v, Protocol.VERSION) > 0 },
+                )
+            }
         }
     }
 
@@ -369,6 +397,12 @@ class BridgeController(private val app: Application) {
                         handleUnpaired("已在电脑端解除配对，请重新扫码连接")
                         return
                     }
+                    // 4401 = the hub no longer recognises the token (its store
+                    // was rebuilt). Same dead end — retrying is pointless.
+                    if (code == 4401) {
+                        handleUnpaired("配对令牌已失效，请重新输入配对码")
+                        return
+                    }
                     _state.update { it.copy(connected = false, desktopOnline = false, status = "连接已断开（$code）") }
                     scheduleReconnect()
                 }
@@ -384,13 +418,23 @@ class BridgeController(private val app: Application) {
     }
 
     private fun scheduleReconnect() {
-        if (token.isBlank() || _state.value.phase != Phase.READY) return
+        if (token.isBlank()) return
+        val phase = _state.value.phase
+        // CONNECTING matters as much as READY: a restored session starts there,
+        // and the old guard made it impossible to retry — the UI just sat on
+        // "连接中…" forever because the button is disabled in that phase.
+        if (phase != Phase.READY && phase != Phase.CONNECTING) return
+        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+            handleUnpaired("连不上电脑（检查 IP、同一 Wi-Fi、电脑防火墙），或重新配对")
+            return
+        }
         reconnectJob?.cancel()
         val delayMs = (1000L * (1 shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(15_000L)
         reconnectAttempt += 1
         reconnectJob = scope.launch {
             delay(delayMs)
-            if (token.isNotBlank() && _state.value.phase == Phase.READY) connectSocket()
+            val now = _state.value.phase
+            if (token.isNotBlank() && (now == Phase.READY || now == Phase.CONNECTING)) connectSocket()
         }
     }
 
@@ -409,6 +453,10 @@ class BridgeController(private val app: Application) {
                 desktopPeerId = desktop
                 _state.update {
                     it.copy(
+                        // Restored sessions enter as CONNECTING; nothing used to
+                        // promote them, so the setup screen stayed on "连接中…"
+                        // even though the socket was already up.
+                        phase = Phase.READY,
                         account = account.ifBlank { it.account },
                         desktopOnline = desktop != null,
                         status = if (desktop != null) "电脑在线，等待画面" else "等待电脑连接",
@@ -586,5 +634,7 @@ class BridgeController(private val app: Application) {
         const val KEY_PORT = "port"
         const val KEY_ACCOUNT = "account"
         const val KEY_QUALITY = "quality"
+        /** Give up (and send the user back to pairing) after this many tries. */
+        const val MAX_RECONNECT_ATTEMPTS = 6
     }
 }
