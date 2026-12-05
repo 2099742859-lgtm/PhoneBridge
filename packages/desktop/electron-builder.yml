@@ -36,14 +36,19 @@ win:
     - target: portable
       arch: [x64]
   icon: assets/icon.png
-  artifactName: ${productName}-${version}-win-${arch}.${ext}
 
 nsis:
+  # nsis and portable both emit .exe; without distinct names one silently
+  # overwrites the other.
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: PhoneBridge
+
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
 
 mac:
   target:
