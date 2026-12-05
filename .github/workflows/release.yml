@@ -64,18 +64,36 @@ jobs:
             "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
           fi
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build APK
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set - a release must ship a signed APK"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/phonebridge-release.p12"
+          echo "PHONEBRIDGE_KEYSTORE=$RUNNER_TEMP/phonebridge-release.p12" >> "$GITHUB_ENV"
+      - name: Build signed APK
         working-directory: packages/android
         env:
-          PHONEBRIDGE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_PATH }}
           PHONEBRIDGE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           PHONEBRIDGE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           PHONEBRIDGE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleDebug assembleRelease
+          PHONEBRIDGE_KEYSTORE_TYPE: PKCS12
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Rename and verify APK
+        working-directory: packages/android/app/build/outputs/apk/release
+        run: |
+          VERSION="$(cd ../../../.. && grep -oP 'versionName\s*=\s*"\K[^"]+' build.gradle.kts)"
+          mv app-release.apk "PhoneBridge-${VERSION}.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose "PhoneBridge-${VERSION}.apk"
+          "$APKSIGNER" verify --print-certs "PhoneBridge-${VERSION}.apk" | head -n 6
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: packages/android/app/build/outputs/apk/**/*.apk
+          path: packages/android/app/build/outputs/apk/release/PhoneBridge-*.apk
           if-no-files-found: error
 
   publish:

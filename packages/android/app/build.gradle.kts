@@ -24,6 +24,8 @@ android {
                 storePassword = System.getenv("PHONEBRIDGE_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("PHONEBRIDGE_KEY_ALIAS")
                 keyPassword = System.getenv("PHONEBRIDGE_KEY_PASSWORD")
+                // CI ships a PKCS12 keystore (.p12); JKS is the Gradle default.
+                storeType = System.getenv("PHONEBRIDGE_KEYSTORE_TYPE") ?: "PKCS12"
             }
         }
     }

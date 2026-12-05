@@ -90,11 +90,13 @@ npm run dist         # 当前平台
 
 **方式 A：下载现成的 APK（最省事）**
 
-打开 <https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>，下载 `app-debug.apk` 装到手机。
+打开 <https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>，下载 `PhoneBridge-1.0.0.apk` 装到手机。
+
+这是**正式签名的 release 包**，不是 debug 包：体积更小、可长期升级覆盖安装。
 
 **方式 B：GitHub Actions 编译**
 
-进入 `Actions → Android APK → 最新一次运行 → Artifacts`，下载 `phonebridge-debug-apk`。
+进入 `Actions → Android APK → 最新一次运行 → Artifacts`，下载 `phonebridge-apk`。
 
 **方式 C：本地编译**
 
@@ -184,9 +186,32 @@ git push origin v1.0.0
 > 1. `android-actions/setup-android@v3` 会执行 `sdkmanager tools`，新版 cmdline-tools 已删除该包 → 改用 runner 预装 SDK
 > 2. `gradle wrapper` 会解析 AGP 全量插件类路径，共享 runner 的出口 IP 常被 Maven Central 限流 429 → wrapper 改为提交进仓库
 
-**可选：Android 签名**。在仓库 `Settings → Secrets` 里配置
-`ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
-（需先把 keystore 以 base64 或文件形式放进仓库/工作区），release APK 就会被签名。
+**Android 签名**。仓库里已经配好了一套固定签名密钥，CI 每次都用它签 release APK，所以升级覆盖安装不会失败。四个 Secret：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的 base64（PKCS12） |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥密码（PKCS12 与 store 密码相同） |
+
+换一套自己的密钥：
+
+```bash
+# 生成 PKCS12（有效期 30 年）
+openssl req -x509 -newkey rsa:2048 -sha256 -days 10950 -nodes \
+  -keyout key.pem -out cert.pem -subj "/CN=PhoneBridge/O=PhoneBridge/C=CN"
+openssl pkcs12 -export -in cert.pem -inkey key.pem \
+  -name phonebridge -out phonebridge-release.p12 -passout pass:你的密码
+
+gh secret set ANDROID_KEYSTORE_BASE64 --body "$(base64 -w0 phonebridge-release.p12)"
+gh secret set ANDROID_KEYSTORE_PASSWORD --body '你的密码'
+gh secret set ANDROID_KEY_PASSWORD --body '你的密码'
+gh secret set ANDROID_KEY_ALIAS --body 'phonebridge'
+```
+
+> 换密钥后已装的手机会因为签名不同而无法覆盖安装，需要先卸载。
+> **务必自己备份 keystore 和密码**——丢了就再也不能给已发布的 App 发升级包。
 
 ---
 
