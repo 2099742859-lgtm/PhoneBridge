@@ -8,6 +8,7 @@ import android.util.Log
 import com.phonebridge.app.net.DiscoveredHub
 import com.phonebridge.app.net.HubDiscovery
 import com.phonebridge.app.net.PairingApi
+import com.phonebridge.app.rtc.EncoderProbe
 import com.phonebridge.app.rtc.VideoQuality
 import com.phonebridge.app.rtc.WebRtcClient
 import com.phonebridge.app.signaling.SignalingClient
@@ -43,7 +44,7 @@ data class UiState(
     val facing: String = "front",
     val torch: Boolean = false,
     val hasFlash: Boolean = false,
-    val quality: VideoQuality = VideoQuality.FHD,
+    val quality: VideoQuality = VideoQuality.UHD,
     /** Resolution the camera actually opened at, after clamping to hardware. */
     val captureWidth: Int = 0,
     val captureHeight: Int = 0,
@@ -149,6 +150,10 @@ class BridgeController(private val app: Application) {
 
     init {
         _state.update { it.copy(hasFlash = rtc.hasFlash()) }
+        // Enumerating MediaCodecList can take a few hundred ms, so warm the
+        // encoder probe off the main thread now. By the time the first capture
+        // starts (or the user switches preset) the result is already cached.
+        EncoderProbe.warmUp()
     }
 
     /* -------------------------------- lifecycle ----------------------------- */

@@ -53,8 +53,14 @@ enum class VideoQuality(
     UHD("4K", 3840, 2160, 30, 9_000_000, 40_000_000);
 
     companion object {
+        /**
+         * Defaults to the highest preset on purpose. `CameraProbe.clamp` snaps
+         * the request down to whatever the lens actually supports, so asking
+         * for 4K is really "give me the most pixels this camera has" — a
+         * 1080p phone just gets 1080p and the UI says so.
+         */
         fun fromName(name: String?): VideoQuality =
-            entries.firstOrNull { it.name == name } ?: FHD
+            entries.firstOrNull { it.name == name } ?: UHD
     }
 }
 
@@ -108,7 +114,17 @@ class WebRtcClient(
         private set
 
     /** Current capture preset; changing it restarts the camera in place. */
-    var quality: VideoQuality = VideoQuality.FHD
+    var quality: VideoQuality = VideoQuality.UHD
+        private set
+
+    /**
+     * Resolution actually in use after clamping to the lens and hardware
+     * encoder ceilings. Drives the bitrate tier, because the requested preset
+     * may be far larger than what this device can sustain.
+     */
+    var effectiveWidth: Int = 0
+        private set
+    var effectiveHeight: Int = 0
         private set
 
     init {
@@ -276,16 +292,24 @@ class WebRtcClient(
         })
 
         if (newCapturer == null) {
-            listener.onError(if (lens == null) "这台设备没有可用的$facingName摄像头" else "无法打开摄像头")
+            // Braces are required: Kotlin identifiers may contain CJK letters,
+            // so "$facingName摄像头" parses as one long unresolved name.
+            listener.onError(if (lens == null) "这台设备没有可用的${facingName}摄像头" else "无法打开摄像头")
             return
         }
 
-        // Snap the preset to what the sensor supports. Without this, asking a
-        // 720p-only front camera for 4K silently downgrades inside
-        // Camera2Session and the reported number lies about what we sent.
-        val (capW, capH, capFps) = CameraProbe.clamp(lens, quality.width, quality.height, quality.fps)
-        val limited = CameraProbe.isLimited(lens, quality.width, quality.height)
+        // Two ceilings, both must hold. First snap to what the sensor can
+        // deliver, then to what the hardware encoder can sustain — a 4K sensor
+        // on a SoC that cannot encode 4K in hardware would otherwise fall back
+        // to software encoding, which is slower than the lower resolution it is
+        // protecting. The effective ceiling is min(camera, encoder).
+        val (camW, camH, camFps) = CameraProbe.clamp(lens, quality.width, quality.height, quality.fps)
+        val (capW, capH, capFps) = EncoderProbe.clamp(camW, camH, camFps)
+        val limited = CameraProbe.isLimited(lens, quality.width, quality.height) ||
+            EncoderProbe.isLimited(camW, camH)
 
+        this.effectiveWidth = capW
+        this.effectiveHeight = capH
         newCapturer.initialize(helper, context, source.capturerObserver)
         newCapturer.startCapture(capW, capH, capFps)
         capturer = newCapturer
@@ -296,30 +320,49 @@ class WebRtcClient(
     }
 
     /**
-     * Pins the encoder to the current preset.
+     * Pins the encoder to the *effective* resolution, not the requested preset.
      *
-     * Without this libwebrtc uses a "balanced" degradation strategy and starts
-     * every session near 300 kbps, ramping up over several seconds and
-     * downscaling whenever the CPU estimator twitches — which is exactly the
-     * soft, laggy picture you get on a LAN that has bandwidth to spare.
+     * Two reasons this matters. First, without pinning, libwebrtc uses a
+     * "balanced" degradation strategy and starts every session near 300 kbps,
+     * ramping up over several seconds — exactly the "blurry at first, then
+     * sharp" behaviour. Second, the bitrate must match what we actually
+     * captured: if 4K was requested but the lens or encoder capped it to
+     * 1080p, feeding a 9 Mbps floor into a 1080p stream just wastes bandwidth
+     * and can trigger congestion the LAN does not need.
      */
     private fun applyVideoBitrate() {
         val sender = videoSender ?: return
+        val tier = bitrateTierFor(effectiveWidth, effectiveHeight)
         runCatching {
             val params = sender.parameters
             if (params.encodings.isNullOrEmpty()) return
             params.encodings.forEach { encoding ->
-                encoding.minBitrateBps = quality.minBitrateBps
-                encoding.maxBitrateBps = quality.maxBitrateBps
-                encoding.maxFramerate = quality.fps
+                encoding.minBitrateBps = tier.minBitrateBps
+                encoding.maxBitrateBps = tier.maxBitrateBps
+                encoding.maxFramerate = tier.fps
             }
             // Resolution first: on a LAN there is bandwidth to spare, so under
             // momentary CPU pressure keep the picture sharp and drop fps
             // instead of going soft.
             params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
             val applied = sender.setParameters(params)
-            Log.d(TAG, "bitrate ${quality.label} ${quality.minBitrateBps}..${quality.maxBitrateBps} applied=$applied")
+            Log.d(TAG, "bitrate ${tier.label} ${tier.minBitrateBps}..${tier.maxBitrateBps} applied=$applied")
         }.onFailure { Log.w(TAG, "applyVideoBitrate: ${it.message}") }
+    }
+
+    /**
+     * Picks the preset whose pixel count is the smallest one that still covers
+     * the effective resolution. Clamping to the encoder may land on a size
+     * between two named presets (e.g. 1440x1080); matching the closest tier
+     * keeps the bitrate sane instead of overshooting.
+     */
+    private fun bitrateTierFor(width: Int, height: Int): VideoQuality {
+        if (width <= 0 || height <= 0) return quality
+        val pixels = width.toLong() * height
+        return VideoQuality.entries
+            .filter { it.width.toLong() * it.height >= pixels }
+            .minByOrNull { it.width.toLong() * it.height }
+            ?: VideoQuality.UHD
     }
 
     /** Switches capture preset; restarts the camera in place, keeps the track. */

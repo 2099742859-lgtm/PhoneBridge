@@ -258,7 +258,7 @@ const link = new BridgeLink({
     // whether it had to clamp to the lens ceiling.
     const cap = phoneCapture;
     const source = cap && cap.w ? `${cap.w}×${cap.h}` : s.width && s.height ? `${s.width}×${s.height}` : '—';
-    const capped = cap?.limited ? ' · 已达镜头上限' : '';
+    const capped = cap?.limited ? ' · 已达硬件上限' : '';
     els.hud.textContent = `${source}  ${s.codec}  ${s.kbps} kbps  RTT ${s.rttMs}ms${capped}`;
   },
   onLog: (level, message) => log(level, message),
@@ -388,10 +388,12 @@ function handleData(msg: Record<string, unknown>): void {
       // phone. Both ends use the enum name (e.g. "FHD") as the value.
       if (preset && els.qualitySelect.value !== preset) {
         const match = [...els.qualitySelect.options].find((o) => o.value === preset);
-        if (match) els.qualitySelect.value = preset;
+        if (match) els.qualitySelect.value = match.value;
       }
       if (limited) {
-        log('warn', `手机镜头上限 ${w}×${h}，已自动降到该档位（预设 ${preset}）`);
+        // Show the friendly label ("4K") rather than the enum name ("UHD").
+        const label = [...els.qualitySelect.options].find((o) => o.value === preset)?.textContent ?? preset;
+        log('warn', `手机硬件上限 ${w}×${h}，已自动降到该档位（请求 ${label}）`);
       }
       break;
     }

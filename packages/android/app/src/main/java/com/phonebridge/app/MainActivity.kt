@@ -304,7 +304,7 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                 ) {
                     if (state.captureLimited) {
                         Text(
-                            "镜头上限 ${state.captureWidth}×${state.captureHeight}",
+                            "硬件上限 ${state.captureWidth}×${state.captureHeight}",
                             fontSize = 10.sp,
                             color = Color(0xFFFCA5A5),
                             modifier = Modifier.weight(1f),
