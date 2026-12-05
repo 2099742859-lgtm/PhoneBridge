@@ -8,7 +8,7 @@ import java.net.URLEncoder
  * Wire protocol constants. Mirrors packages/server/src/protocol.ts.
  */
 object Protocol {
-    const val VERSION = "0.2.1"
+    const val VERSION = "0.2.2"
     const val WS_PATH = "/ws"
     const val DEFAULT_PORT = 8787
     const val MDNS_SERVICE_TYPE = "_phonebridge._tcp."

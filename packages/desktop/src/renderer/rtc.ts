@@ -455,7 +455,9 @@ export class BridgeLink {
     try {
       const params = sender.getParameters();
       if (!params.encodings?.length) return;
-      for (const encoding of params.encodings) encoding.maxBitrate = 128_000;
+      // Must be at least what the SDP advertises (maxaveragebitrate), otherwise
+      // the encoder is capped here and the extra quality is never used.
+      for (const encoding of params.encodings) encoding.maxBitrate = 256_000;
       await sender.setParameters(params);
     } catch {
       /* older Chromium: ignore */

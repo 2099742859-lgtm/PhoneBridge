@@ -108,6 +108,7 @@ class BridgeController(private val app: Application) {
             if (connected) {
                 sendData(Protocol.cameraState(_state.value.facing, _state.value.torch))
                 sendData(Protocol.micState(_state.value.micMuted))
+                applyPlaybackAudioRoute()
             }
         }
 
@@ -513,6 +514,27 @@ class BridgeController(private val app: Application) {
         val index = (max * value).toInt().coerceIn(0, max)
         runCatching { manager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0) }
         _state.update { it.copy(volume = value) }
+    }
+
+    /**
+     * Play the PC's audio as media, not as a phone call.
+     *
+     * libwebrtc's Android ADM puts the device into MODE_IN_COMMUNICATION for the
+     * lifetime of a session, which routes playback through the voice path:
+     * earpiece instead of speakers, narrowband, extra DSP — the "sounds like a
+     * phone call, and the volume slider does nothing" symptom. Reset the mode
+     * once the session is up so the stream keeps its full bandwidth.
+     */
+    private fun applyPlaybackAudioRoute() {
+        val manager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            manager.mode = AudioManager.MODE_NORMAL
+            @Suppress("DEPRECATION")
+            manager.isSpeakerphoneOn = true
+            val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val index = (max * _state.value.volume).toInt().coerceIn(0, max)
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+        }
     }
 
     fun setQuality(next: VideoQuality) {

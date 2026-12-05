@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
+import android.media.MediaRecorder
 import android.util.Log
 import java.nio.ByteBuffer
 import org.webrtc.AudioSource
@@ -514,17 +515,17 @@ class WebRtcClient(
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
-        val builder = JavaAudioDeviceModule.builder(context).setAudioAttributes(attributes)
-        runCatching {
-            if (JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported()) {
-                builder.setUseHardwareAcousticEchoCanceler(true)
-            }
-        }
-        runCatching {
-            if (JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported()) {
-                builder.setUseHardwareNoiseSuppressor(true)
-            }
-        }
+        // Plain MIC source, no hardware AEC/NS. libwebrtc's defaults are tuned
+        // for a phone call: VOICE_COMMUNICATION puts the device into
+        // MODE_IN_COMMUNICATION, enables echo cancellation + noise suppression
+        // and routes playback to the earpiece. For "play the PC's audio" that
+        // sounds muffled and narrowband, and the volume slider (STREAM_MUSIC)
+        // has no effect. Music on a LAN needs none of that processing.
+        val builder = JavaAudioDeviceModule.builder(context)
+            .setAudioAttributes(attributes)
+            .setAudioSource(MediaRecorder.AudioSource.MIC)
+            .setUseHardwareAcousticEchoCanceler(false)
+            .setUseHardwareNoiseSuppressor(false)
         return builder.createAudioDeviceModule()
     }
 

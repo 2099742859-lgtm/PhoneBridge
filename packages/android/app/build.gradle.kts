@@ -12,8 +12,8 @@ android {
         applicationId = "com.phonebridge.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
     }
 
     signingConfigs {
