@@ -8,7 +8,7 @@ import java.net.URLEncoder
  * Wire protocol constants. Mirrors packages/server/src/protocol.ts.
  */
 object Protocol {
-    const val VERSION = "1.0.0"
+    const val VERSION = "0.2.0"
     const val WS_PATH = "/ws"
     const val DEFAULT_PORT = 8787
     const val MDNS_SERVICE_TYPE = "_phonebridge._tcp."
@@ -53,6 +53,25 @@ object Protocol {
         .put("type", "camera")
         .put("facing", facing)
         .put("torch", torch)
+
+    /**
+     * Tells the desktop what the phone is really capturing, so the HUD can show
+     * the actual resolution instead of the preset — and flag when the hardware
+     * capped it (e.g. a 720p-only front camera asked for 1080p).
+     */
+    fun captureState(
+        width: Int,
+        height: Int,
+        fps: Int,
+        preset: String,
+        limited: Boolean,
+    ): JSONObject = JSONObject()
+        .put("type", "capture")
+        .put("width", width)
+        .put("height", height)
+        .put("fps", fps)
+        .put("preset", preset)
+        .put("limited", limited)
 
     fun hello(device: String, platform: String = "android"): JSONObject = JSONObject()
         .put("type", "hello")

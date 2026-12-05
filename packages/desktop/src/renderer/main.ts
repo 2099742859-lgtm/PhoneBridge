@@ -37,6 +37,7 @@ const els = {
   btnFront: $<HTMLButtonElement>('btnFront'),
   btnBack: $<HTMLButtonElement>('btnBack'),
   btnTorch: $<HTMLButtonElement>('btnTorch'),
+  qualitySelect: $<HTMLSelectElement>('qualitySelect'),
   btnMirror: $<HTMLButtonElement>('btnMirror'),
   btnSnapshot: $<HTMLButtonElement>('btnSnapshot'),
   btnFullscreen: $<HTMLButtonElement>('btnFullscreen'),
@@ -89,6 +90,12 @@ const state: {
   addresses: [],
   manualZoom: null,
 };
+
+/**
+ * What the phone says it is really capturing. `limited` means the chosen
+ * preset exceeds what the lens supports, so the phone dropped to its ceiling.
+ */
+let phoneCapture: { w: number; h: number; fps: number; preset: string; limited: boolean } | null = null;
 
 /* ---------------------------------- helpers --------------------------------- */
 
@@ -246,7 +253,13 @@ const link = new BridgeLink({
   },
   onData: (msg) => handleData(msg),
   onStats: (s) => {
-    els.hud.textContent = `${s.width}×${s.height}  ${s.codec}  ${s.kbps} kbps  RTT ${s.rttMs}ms`;
+    // Prefer the phone's own report for the capture side: the decoded frame
+    // size can lag a preset switch by a frame or two, and only the phone knows
+    // whether it had to clamp to the lens ceiling.
+    const cap = phoneCapture;
+    const source = cap && cap.w ? `${cap.w}×${cap.h}` : s.width && s.height ? `${s.width}×${s.height}` : '—';
+    const capped = cap?.limited ? ' · 已达镜头上限' : '';
+    els.hud.textContent = `${source}  ${s.codec}  ${s.kbps} kbps  RTT ${s.rttMs}ms${capped}`;
   },
   onLog: (level, message) => log(level, message),
 });
@@ -336,6 +349,7 @@ function setPhoneState(connected: boolean): void {
   if (!connected) {
     setBadge(els.audioBadge, '未推送', 'off');
     phoneAudio.stream = null;
+    phoneCapture = null;
     stopMicRoute();
   }
   if (connected) {
@@ -359,6 +373,26 @@ function handleData(msg: Record<string, unknown>): void {
     }
     case 'hello': {
       log('ok', `手机端已就绪：${String(msg.device ?? 'Android')} / v${String(msg.appVersion ?? '?')}`);
+      break;
+    }
+    case 'capture': {
+      // The phone reports the resolution it actually opened at, after clamping
+      // to what the lens supports. Surface it so the HUD does not imply a
+      // preset the hardware cannot honour.
+      const w = Number(msg.width ?? 0);
+      const h = Number(msg.height ?? 0);
+      const preset = String(msg.preset ?? '');
+      const limited = Boolean(msg.limited);
+      phoneCapture = { w, h, fps: Number(msg.fps ?? 0), preset, limited };
+      // Keep the toolbar select in sync when the preset was changed on the
+      // phone. Both ends use the enum name (e.g. "FHD") as the value.
+      if (preset && els.qualitySelect.value !== preset) {
+        const match = [...els.qualitySelect.options].find((o) => o.value === preset);
+        if (match) els.qualitySelect.value = preset;
+      }
+      if (limited) {
+        log('warn', `手机镜头上限 ${w}×${h}，已自动降到该档位（预设 ${preset}）`);
+      }
       break;
     }
     default:
@@ -569,6 +603,11 @@ function bindUi(): void {
   els.btnFront.onclick = () => link.sendControl('camera.facing', 'front');
   els.btnBack.onclick = () => link.sendControl('camera.facing', 'back');
   els.btnTorch.onclick = () => link.sendControl('torch', !state.torch);
+  els.qualitySelect.onchange = () => {
+    const preset = els.qualitySelect.value;
+    link.sendControl('camera.quality', preset);
+    log('info', `已请求画质 ${els.qualitySelect.selectedOptions[0]?.textContent ?? preset}`);
+  };
   els.btnMirror.onclick = () => {
     els.video.classList.toggle('mirrored');
     els.btnMirror.classList.toggle('active', els.video.classList.contains('mirrored'));

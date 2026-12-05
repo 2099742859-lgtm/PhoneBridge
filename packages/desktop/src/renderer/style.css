@@ -571,6 +571,22 @@ button.small {
   color: #fff;
 }
 
+.toolbar select {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #dfe4ee;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.toolbar select option {
+  background: #1a1f2b;
+  color: #dfe4ee;
+}
+
 .badge {
   font-size: 11px;
   padding: 2px 8px;

@@ -44,6 +44,12 @@ data class UiState(
     val torch: Boolean = false,
     val hasFlash: Boolean = false,
     val quality: VideoQuality = VideoQuality.FHD,
+    /** Resolution the camera actually opened at, after clamping to hardware. */
+    val captureWidth: Int = 0,
+    val captureHeight: Int = 0,
+    val captureFps: Int = 0,
+    /** True when the preset exceeds what this lens supports. */
+    val captureLimited: Boolean = false,
     val micMuted: Boolean = false,
     val listening: Boolean = false,
     val partialText: String = "",
@@ -108,6 +114,22 @@ class BridgeController(private val app: Application) {
 
         override fun onLocalVideoTrack(track: VideoTrack) {
             _videoTrack.value = track
+        }
+
+        override fun onCaptureConfig(width: Int, height: Int, fps: Int, limited: Boolean) {
+            _state.update {
+                it.copy(
+                    captureWidth = width,
+                    captureHeight = height,
+                    captureFps = fps,
+                    captureLimited = limited,
+                )
+            }
+            // Push the real numbers to the desktop so its HUD shows what the
+            // phone is actually capturing, not just the preset we asked for.
+            // The preset is sent as the enum name (e.g. "FHD") so the desktop
+            // toolbar select can match it directly.
+            sendData(Protocol.captureState(width, height, fps, _state.value.quality.name, limited))
         }
 
         override fun onError(message: String) {
@@ -429,6 +451,7 @@ class BridgeController(private val app: Application) {
         when (action) {
             "camera.facing" -> switchCamera((value as? String) ?: "front")
             "camera.switch" -> switchCamera(if (_state.value.facing == "front") "back" else "front")
+            "camera.quality" -> setQuality(VideoQuality.fromName(value as? String))
             "torch" -> setTorch((value as? Boolean) ?: !_state.value.torch)
             "voice.start" -> startListening()
             "voice.stop" -> stopListening()

@@ -30,9 +30,72 @@ export interface LinkHooks {
   onLog: (level: 'info' | 'warn' | 'error' | 'ok', message: string) => void;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-];
+/**
+ * LAN-only: no ICE servers on purpose.
+ *
+ * Phone and PC are on the same subnet, so the host candidate connects
+ * directly. A public STUN server here would be actively harmful —
+ * stun.l.google.com is unreachable from mainland China and ICE would block for
+ * several seconds waiting on the STUN transaction before falling back to the
+ * host candidate, which is exactly the "first frame takes forever" symptom.
+ */
+const ICE_SERVERS: RTCIceServer[] = [];
+
+/**
+ * Reorders the video m-line so H.264 is offered ahead of VP8/VP9/AV1.
+ *
+ * The phone is the video sender and picks the first codec in our offer that it
+ * also supports. Defaulting it to hardware H.264 instead of software VP8 cuts
+ * per-frame encode time from ~40–80 ms to ~10–20 ms on a 1080p stream — the
+ * single largest chunk of glass-to-glass latency after the jitter buffer. If a
+ * device has no H.264 encoder it simply falls back to the next codec, so this
+ * is safe to apply unconditionally.
+ */
+function preferH264(desc: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  const sdp = desc.sdp;
+  if (!sdp) return desc;
+
+  const lines = sdp.split('\r\n');
+
+  // Rank every H.264 payload type. Constrained-Baseline / Baseline profiles
+  // (id starting 42 or 58) are the ones hardware encoders actually expose on
+  // phones; Main/High (4d/64) often fall back to software or produce green
+  // frames, so they go after the baseline ones but still ahead of VP8/VP9.
+  const rank = new Map<string, number>();
+  let inVideo = false;
+  for (const line of lines) {
+    if (line.startsWith('m=')) inVideo = line.startsWith('m=video');
+    if (!inVideo) continue;
+    const fm = line.match(/^a=fmtp:(\d+) (.*)$/);
+    if (fm) {
+      const profile = fm[2]!.match(/profile-level-id=([0-9a-fA-F]{2})/)?.[1]?.toLowerCase();
+      if (profile) rank.set(fm[1]!, profile === '42' || profile === '58' ? 0 : 1);
+    }
+  }
+  const h264Pts = new Set([...rank.keys()]);
+  if (!h264Pts.size) return desc;
+
+  const patched = lines
+    .map((line) => {
+      // Reorder the video payload list: baseline H.264, then other H.264, then
+      // everything else — preserving the original relative order within groups.
+      // Format is `m=video <port> <proto> <pt> <pt> ...`; the payload list is
+      // one trailing group so every PT (including the first) gets reordered.
+      const fm = line.match(/^m=video (\d+) ([\w/-]+) (.+)$/);
+      if (fm) {
+        const rest = fm[3]!.split(/\s+/);
+        const h264 = rest.filter((pt) => h264Pts.has(pt));
+        const baseline = h264.filter((pt) => rank.get(pt) === 0);
+        const otherH264 = h264.filter((pt) => rank.get(pt) !== 0);
+        const nonH264 = rest.filter((pt) => !h264Pts.has(pt));
+        const ordered = [...baseline, ...otherH264, ...nonH264];
+        return `m=video ${fm[1]} ${fm[2]} ${ordered.join(' ')}`;
+      }
+      return line;
+    })
+    .join('\r\n');
+  return { ...desc, sdp: patched };
+}
 
 /**
  * Opus defaults to a mono, speech-tuned profile (~32 kbps). For LAN streaming
@@ -251,8 +314,10 @@ export class BridgeLink {
 
     const offer = await pc.createOffer();
     // Opus defaults to mono speech at ~32 kbps. Stereo + high bitrate makes
-    // both directions sound like music instead of a phone call.
-    await pc.setLocalDescription(withStereoOpus(offer));
+    // both directions sound like music instead of a phone call. H264 ordering
+    // gets the phone onto its hardware encoder, which is the biggest latency
+    // win after the jitter buffer.
+    await pc.setLocalDescription(preferH264(withStereoOpus(offer)));
     this.send({ type: 'signal', to: peerId, kind: 'offer', payload: pc.localDescription?.toJSON() });
     this.hooks.onLog('info', '已发送 SDP offer，等待手机应答');
   }

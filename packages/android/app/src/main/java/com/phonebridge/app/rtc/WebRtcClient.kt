@@ -8,7 +8,6 @@ import android.util.Log
 import java.nio.ByteBuffer
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
-import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
@@ -47,9 +46,11 @@ enum class VideoQuality(
     val minBitrateBps: Int,
     val maxBitrateBps: Int,
 ) {
-    HD("720p", 1280, 720, 30, 1_500_000, 4_000_000),
-    FHD("1080p", 1920, 1080, 30, 2_500_000, 10_000_000),
-    QHD("2K", 2560, 1440, 30, 4_000_000, 16_000_000);
+    SD("480p", 854, 480, 30, 1_000_000, 2_500_000),
+    HD("720p", 1280, 720, 30, 1_500_000, 5_000_000),
+    FHD("1080p", 1920, 1080, 30, 3_000_000, 14_000_000),
+    QHD("2K", 2560, 1440, 30, 5_000_000, 22_000_000),
+    UHD("4K", 3840, 2160, 30, 9_000_000, 40_000_000);
 
     companion object {
         fun fromName(name: String?): VideoQuality =
@@ -74,6 +75,13 @@ class WebRtcClient(
         fun onDataChannelMessage(text: String)
         fun onConnectionState(state: String)
         fun onLocalVideoTrack(track: VideoTrack)
+        /**
+         * Reported right after the camera starts, and again whenever the preset
+         * or lens changes. Carries the resolution we actually asked for *and*
+         * whether the hardware had to cap it, so the UI never shows a preset
+         * the phone cannot honour.
+         */
+        fun onCaptureConfig(width: Int, height: Int, fps: Int, limited: Boolean) {}
         fun onError(message: String)
     }
 
@@ -151,16 +159,18 @@ class WebRtcClient(
 
     private fun ensurePeerConnection() {
         if (peerConnection != null) return
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-        )
-        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+        // LAN-only by design: phone and PC share a subnet, so the host
+        // candidate connects directly. Listing a STUN server here is actively
+        // harmful — stun.l.google.com is unreachable from mainland China, and
+        // ICE would sit waiting for the STUN transaction to time out (several
+        // seconds) before falling back to the host candidate. No ICE servers
+        // means the very first host candidate pair is used immediately.
+        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             // GATHER_ONCE instead of GATHER_CONTINUALLY: on a LAN the host
             // candidate is enough, and continual gathering keeps the socket
-            // busy re-probing STUN long after the session is up.
+            // busy re-probing long after the session is up.
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             iceCandidatePoolSize = 4
             enableCpuOveruseDetection = true
@@ -244,21 +254,13 @@ class WebRtcClient(
     }
 
     private fun startCapturer(facingName: String) {
-        val enumerator = Camera2Enumerator(context)
-        val deviceName = enumerator.deviceNames.firstOrNull { name ->
-            if (facingName == "front") enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
-        } ?: enumerator.deviceNames.firstOrNull()
-
-        if (deviceName == null) {
-            listener.onError("这台设备没有可用的摄像头")
-            return
-        }
+        val lens = CameraProbe.lens(context, facingName)
 
         val helper = surfaceHelper ?: SurfaceTextureHelper.create("PB-CaptureThread", eglBase.eglBaseContext)
             .also { surfaceHelper = it }
         val source = videoSource ?: return
 
-        val newCapturer = enumerator.createCapturer(deviceName, object : CameraVideoCapturer.CameraEventsHandler {
+        val newCapturer = CameraProbe.createCapturer(context, facingName, object : CameraVideoCapturer.CameraEventsHandler {
             override fun onCameraError(errorDescription: String?) {
                 listener.onError("摄像头错误：$errorDescription")
             }
@@ -274,18 +276,22 @@ class WebRtcClient(
         })
 
         if (newCapturer == null) {
-            listener.onError("无法打开摄像头 $deviceName")
+            listener.onError(if (lens == null) "这台设备没有可用的$facingName摄像头" else "无法打开摄像头")
             return
         }
 
-        // libwebrtc's Camera2Session picks the closest supported size that does
-        // not exceed the request, so asking for 1080p on a 720p-only camera
-        // degrades gracefully instead of failing.
+        // Snap the preset to what the sensor supports. Without this, asking a
+        // 720p-only front camera for 4K silently downgrades inside
+        // Camera2Session and the reported number lies about what we sent.
+        val (capW, capH, capFps) = CameraProbe.clamp(lens, quality.width, quality.height, quality.fps)
+        val limited = CameraProbe.isLimited(lens, quality.width, quality.height)
+
         newCapturer.initialize(helper, context, source.capturerObserver)
-        newCapturer.startCapture(quality.width, quality.height, quality.fps)
+        newCapturer.startCapture(capW, capH, capFps)
         capturer = newCapturer
         this.facing = facingName
-        Log.d(TAG, "capturing with $deviceName ($facingName) at ${quality.width}x${quality.height}@${quality.fps}")
+        Log.d(TAG, "capturing $facingName at ${capW}x${capH}@$capFps (preset=${quality.label} limited=$limited)")
+        listener.onCaptureConfig(capW, capH, capFps, limited)
         applyVideoBitrate()
     }
 

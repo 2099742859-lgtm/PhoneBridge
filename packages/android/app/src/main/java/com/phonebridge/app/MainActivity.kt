@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -268,46 +269,64 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                 modifier = Modifier.fillMaxSize(),
             )
 
-            Row(
+            Column(
                 Modifier
                     .align(Alignment.TopStart)
+                    .fillMaxWidth()
                     .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                VideoQuality.entries.forEach { preset ->
-                    val active = state.quality == preset
-                    FilledTonalButton(
-                        onClick = { controller.setQuality(preset) },
-                        contentPadding = tinyPadding(),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (active) MaterialTheme.colorScheme.primary
-                            else Color.Black.copy(alpha = 0.45f),
-                            contentColor = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
-                        ),
-                    ) { Text(preset.label, fontSize = 11.sp) }
+                // Quality presets scroll horizontally: five labels do not fit a
+                // narrow portrait screen, and an overflow would clip the last
+                // one. Scrolling keeps every preset reachable without resizing.
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    VideoQuality.entries.forEach { preset ->
+                        val active = state.quality == preset
+                        FilledTonalButton(
+                            onClick = { controller.setQuality(preset) },
+                            contentPadding = tinyPadding(),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (active) MaterialTheme.colorScheme.primary
+                                else Color.Black.copy(alpha = 0.45f),
+                                contentColor = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            ),
+                        ) { Text(preset.label, fontSize = 11.sp) }
+                    }
                 }
-            }
 
-            Row(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilledTonalButton(onClick = { controller.switchCamera("front") }, contentPadding = tinyPadding()) {
-                    Text("前摄", fontSize = 11.sp)
-                }
-                FilledTonalButton(onClick = { controller.switchCamera("back") }, contentPadding = tinyPadding()) {
-                    Text("后摄", fontSize = 11.sp)
-                }
-                if (state.hasFlash) {
-                    FilledTonalButton(
-                        onClick = controller::toggleTorch,
-                        contentPadding = tinyPadding(),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (state.torch) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    ) { Text(if (state.torch) "关灯" else "手电", fontSize = 11.sp) }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.captureLimited) {
+                        Text(
+                            "镜头上限 ${state.captureWidth}×${state.captureHeight}",
+                            fontSize = 10.sp,
+                            color = Color(0xFFFCA5A5),
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    FilledTonalButton(onClick = { controller.switchCamera("front") }, contentPadding = tinyPadding()) {
+                        Text("前摄", fontSize = 11.sp)
+                    }
+                    FilledTonalButton(onClick = { controller.switchCamera("back") }, contentPadding = tinyPadding()) {
+                        Text("后摄", fontSize = 11.sp)
+                    }
+                    if (state.hasFlash) {
+                        FilledTonalButton(
+                            onClick = controller::toggleTorch,
+                            contentPadding = tinyPadding(),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (state.torch) Color(0xFFF59E0B) else MaterialTheme.colorScheme.surfaceVariant,
+                            ),
+                        ) { Text(if (state.torch) "关灯" else "手电", fontSize = 11.sp) }
+                    }
                 }
             }
 
