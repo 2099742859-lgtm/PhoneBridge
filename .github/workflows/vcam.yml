@@ -45,13 +45,15 @@ jobs:
       - name: Verify exports
         working-directory: packages/vcam
         shell: cmd
+        # GitHub writes this block to a .bat file, so the loop variable needs the
+        # doubled percent sign (%%f); a single %f is an empty variable there.
         run: |
-          for %f in (PhoneBridgeCamera.dll PhoneBridgeCamera32.dll) do (
-            dumpbin /exports %f > "%f.txt"
-            findstr /C:"DllGetClassObject" "%f.txt" || exit /b 1
-            findstr /C:"DllRegisterServer" "%f.txt" || exit /b 1
-            findstr /C:"DllUnregisterServer" "%f.txt" || exit /b 1
-            echo %f OK
+          for %%f in (PhoneBridgeCamera.dll PhoneBridgeCamera32.dll) do (
+            dumpbin /exports %%f > "%%f.txt"
+            findstr /C:"DllGetClassObject" "%%f.txt" || exit /b 1
+            findstr /C:"DllRegisterServer" "%%f.txt" || exit /b 1
+            findstr /C:"DllUnregisterServer" "%%f.txt" || exit /b 1
+            echo %%f OK
           )
 
       - name: Upload DLLs
