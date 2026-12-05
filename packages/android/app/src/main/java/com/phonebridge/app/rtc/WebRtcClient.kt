@@ -305,7 +305,7 @@ class WebRtcClient(
             params.encodings.forEach { encoding ->
                 encoding.minBitrateBps = quality.minBitrateBps
                 encoding.maxBitrateBps = quality.maxBitrateBps
-                encoding.maxFramerate = quality.fps.toDouble()
+                encoding.maxFramerate = quality.fps
             }
             params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             val applied = sender.setParameters(params)

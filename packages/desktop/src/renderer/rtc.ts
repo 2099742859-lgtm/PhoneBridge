@@ -198,6 +198,7 @@ export class BridgeLink {
         // Re-apply once media is flowing: setParameters is a no-op before the
         // first packets and some builds reset the target on renegotiation.
         for (const receiver of pc.getReceivers()) this.tuneReceiver(receiver);
+        void this.tuneAudioSender(pc);
         this.startStats();
       } else if (state === 'failed' || state === 'disconnected') {
         this.hooks.onState(state === 'failed' ? 'failed' : 'signaling', state);
@@ -268,6 +269,20 @@ export class BridgeLink {
     }
   }
 
+  /** Raise the PC→phone audio bitrate so music does not sound muffled. */
+  private async tuneAudioSender(pc: RTCPeerConnection): Promise<void> {
+    const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+    if (!sender) return;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings?.length) return;
+      for (const encoding of params.encodings) encoding.maxBitrate = 128_000;
+      await sender.setParameters(params);
+    } catch {
+      /* older Chromium: ignore */
+    }
+  }
+
   private bindDataChannel(dc: RTCDataChannel): void {
     this.dc = dc;
     dc.onopen = () => this.hooks.onLog('ok', '数据通道已建立');
@@ -321,6 +336,9 @@ export class BridgeLink {
       }
       this.displayStream = stream;
       this.audioTrack = audio;
+      // Opus defaults to a speech profile (~32 kbps mono). The phone is acting
+      // as a speaker here, so ask for the music profile and a wider bitrate.
+      audio.contentHint = 'music';
       audio.onended = () => {
         this.audioTrack = null;
         this.displayStream = null;
