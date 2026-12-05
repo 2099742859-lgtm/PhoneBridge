@@ -7,6 +7,7 @@ import { registerIpc } from './ipc';
 import { Settings } from './settings';
 import { createTray, destroyTray, setTrayStatus } from './tray';
 import { createMainWindow, getMainWindow, showMainWindow } from './window';
+import { VirtualCamServer } from './vcam';
 
 const APP_NAME = 'PhoneBridge';
 
@@ -57,6 +58,10 @@ async function main(): Promise<void> {
   await app.whenReady();
 
   setupSystemAudioCapture();
+
+  // The DirectShow filter polls this socket, so it has to be listening before
+  // any consumer opens the camera.
+  new VirtualCamServer().start();
 
   const settings = new Settings(app.getPath('userData'));
   const githubClientId = readGithubClientId();

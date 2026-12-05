@@ -59,6 +59,8 @@ export interface DesktopSettings {
   micBridge: boolean;
   /** deviceId of the audio *output* the phone mic is played into. */
   micSinkId: string;
+  /** Push the phone video into the DirectShow virtual camera. */
+  virtualCam: boolean;
 }
 
 export interface BridgeApi {

@@ -117,6 +117,23 @@
             <label class="check"><input type="checkbox" id="micAuto" /> 手机连上后自动启用</label>
           </div>
 
+          <div class="card">
+            <header>
+              <h3>虚拟摄像头</h3>
+              <span class="badge off" id="vcamBadge">未启用</span>
+            </header>
+            <p class="muted small">
+              启用后，微信 / Zoom / 浏览器 / OBS 的摄像头列表里会出现
+              <b>PhoneBridge Camera</b>。首次使用需要跑一次
+              <code>vcam\install.bat</code>（管理员注册，一次即可）。
+            </p>
+            <div class="row">
+              <button class="primary" id="btnVcamOn">启用</button>
+              <button id="btnVcamOff">停止</button>
+            </div>
+            <p class="muted small" id="vcamHint">帧流地址：http://127.0.0.1:8789/frame.jpg</p>
+          </div>
+
           <div class="card log-card">
             <header>
               <h3>运行日志</h3>

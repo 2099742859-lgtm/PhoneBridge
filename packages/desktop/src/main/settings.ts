@@ -11,6 +11,7 @@ const DEFAULTS: DesktopSettings = {
   minimizeToTray: true,
   micBridge: false,
   micSinkId: '',
+  virtualCam: false,
 };
 
 interface Persisted extends DesktopSettings {

@@ -26,8 +26,8 @@ jobs:
         run: |
           cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
              PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera.dll `
-             /link ole32.lib oleaut32.lib uuid.lib strmiids.lib winhttp.lib `
-                   windowscodecs.lib shlwapi.lib advapi32.lib
+             /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
+                   strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
 
       - name: Verify exports
         working-directory: packages/vcam

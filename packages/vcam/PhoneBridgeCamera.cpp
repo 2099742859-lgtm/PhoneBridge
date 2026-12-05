@@ -132,6 +132,15 @@ static AM_MEDIA_TYPE* CopyMediaType(const AM_MEDIA_TYPE* src) {
     return dst;
 }
 
+static HRESULT DupString(const wchar_t* src, LPWSTR* out) {
+    const size_t len = wcslen(src) + 1;
+    auto* buffer = (LPWSTR)CoTaskMemAlloc(len * sizeof(wchar_t));
+    if (!buffer) return E_OUTOFMEMORY;
+    memcpy(buffer, src, len * sizeof(wchar_t));
+    *out = buffer;
+    return S_OK;
+}
+
 static bool IsOurType(const AM_MEDIA_TYPE* mt) {
     if (!mt) return false;
     if (mt->majortype != MEDIATYPE_Video) return false;
@@ -380,7 +389,7 @@ class COutputPin : public IPin, public IAMStreamConfig {
     }
     STDMETHODIMP QueryId(LPWSTR* id) override {
         if (!id) return E_POINTER;
-        return SHStrDupW(kPinName, id);
+        return DupString(kPinName, id);
     }
     STDMETHODIMP QueryAccept(const AM_MEDIA_TYPE* mt) override;
     STDMETHODIMP EnumMediaTypes(IEnumMediaTypes** out) override;
@@ -925,8 +934,10 @@ static HRESULT RegisterFilter(BOOL install) {
 
 /* --------------------------------- exports --------------------------------- */
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllGetClassObject(REFCLSID rclsid, REFIID riid,
-                                                                    void** ppv) {
+// The four exports below are already declared by combaseapi.h / olectl.h with
+// STDAPI linkage, so they must be defined exactly that way; the .def file is
+// what actually exports them.
+STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
     if (rclsid != CLSID_PhoneBridgeCamera) return CLASS_E_CLASSNOTAVAILABLE;
     auto* factory = new CClassFactory();
@@ -936,15 +947,11 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllGetClassObject(REFCLSID rc
     return hr;
 }
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllCanUnloadNow() { return S_FALSE; }
+STDAPI DllCanUnloadNow() { return S_FALSE; }
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllRegisterServer() {
-    return RegisterFilter(TRUE);
-}
+STDAPI DllRegisterServer() { return RegisterFilter(TRUE); }
 
-extern "C" __declspec(dllexport) HRESULT __stdcall DllUnregisterServer() {
-    return RegisterFilter(FALSE);
-}
+STDAPI DllUnregisterServer() { return RegisterFilter(FALSE); }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {

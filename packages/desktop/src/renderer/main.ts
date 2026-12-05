@@ -1,5 +1,6 @@
 import type { BridgeApi, DesktopSettings, DeviceInfo, PairCode } from '../shared/api';
 import { BridgeLink, type LinkState, type PeerLite } from './rtc';
+import { VirtualCamPump } from './vcam';
 
 declare global {
   interface Window {
@@ -57,6 +58,9 @@ const els = {
   btnMicRefresh: $<HTMLButtonElement>('btnMicRefresh'),
   micAuto: $<HTMLInputElement>('micAuto'),
   cableLink: $<HTMLAnchorElement>('cableLink'),
+  vcamBadge: $('vcamBadge'),
+  btnVcamOn: $<HTMLButtonElement>('btnVcamOn'),
+  btnVcamOff: $<HTMLButtonElement>('btnVcamOff'),
   log: $('log'),
   btnClearLog: $<HTMLButtonElement>('btnClearLog'),
   loginOverlay: $('loginOverlay'),
@@ -90,6 +94,7 @@ const state: {
     minimizeToTray: true,
     micBridge: false,
     micSinkId: '',
+    virtualCam: false,
   },
   pair: null,
   phoneConnected: false,
@@ -122,6 +127,12 @@ function setConnBadge(text: string, kind: 'on' | 'off' | 'warn'): void {
   els.brandDot.classList.toggle('on', kind === 'on');
 }
 
+/* ------------------------------- virtual camera ----------------------------- */
+
+const vcamPump = new VirtualCamPump(els.video, (text, ok) => {
+  setBadge(els.vcamBadge, text, ok ? 'on' : 'off');
+});
+
 /* ----------------------------------- link ---------------------------------- */
 
 const link = new BridgeLink({
@@ -148,12 +159,14 @@ const link = new BridgeLink({
       els.video.classList.remove('visible');
       els.stageEmpty.classList.remove('hidden');
       els.hud.textContent = '';
+      vcamPump.stop();
       return;
     }
     els.video.srcObject = stream;
     els.video.classList.add('visible');
     els.stageEmpty.classList.add('hidden');
     void els.video.play().catch(() => undefined);
+    if (state.settings.virtualCam) vcamPump.start();
   },
   onPhoneAudio: (stream) => {
     phoneAudio.stream = stream;
@@ -547,6 +560,20 @@ function bindUi(): void {
     void window.bridge.shell.open('https://vb-audio.com/Cable/');
   };
 
+  els.btnVcamOn.onclick = async () => {
+    if (!els.video.srcObject) {
+      log('warn', '手机还没连上，先让画面出来再启用虚拟摄像头');
+      return;
+    }
+    await persist({ virtualCam: true });
+    vcamPump.start();
+    log('ok', '虚拟摄像头已启用，其他软件里选「PhoneBridge Camera」');
+  };
+  els.btnVcamOff.onclick = async () => {
+    vcamPump.stop();
+    await persist({ virtualCam: false });
+  };
+
   els.btnClearLog.onclick = () => {
     els.log.innerHTML = '';
   };
@@ -604,6 +631,7 @@ async function main(): Promise<void> {
   els.autoSubmit.checked = state.settings.autoSubmit;
   els.pushAudioAuto.checked = state.settings.pushSystemAudio;
   els.micAuto.checked = state.settings.micBridge;
+  els.vcamBadge.textContent = state.settings.virtualCam ? '等待手机' : '未启用';
   void refreshAudioOutputs();
 
   if (!info.oauthConfigured) {
