@@ -41,3 +41,11 @@ logs/
 Thumbs.db
 .vscode/
 .idea/
+
+# native build output (virtual camera)
+packages/vcam/*.obj
+packages/vcam/*.dll
+packages/vcam/*.exp
+packages/vcam/*.lib
+packages/vcam/*.pdb
+packages/vcam/exports.txt

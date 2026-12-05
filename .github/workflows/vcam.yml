@@ -1,0 +1,50 @@
+name: Virtual camera
+
+on:
+  push:
+    paths:
+      - 'packages/vcam/**'
+      - '.github/workflows/vcam.yml'
+  pull_request:
+    paths:
+      - 'packages/vcam/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build DirectShow filter
+        working-directory: packages/vcam
+        run: |
+          cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
+             PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera.dll `
+             /link ole32.lib oleaut32.lib uuid.lib strmiids.lib winhttp.lib `
+                   windowscodecs.lib shlwapi.lib advapi32.lib
+
+      - name: Verify exports
+        working-directory: packages/vcam
+        shell: cmd
+        run: |
+          dumpbin /exports PhoneBridgeCamera.dll > exports.txt
+          type exports.txt
+          findstr /C:"DllGetClassObject" exports.txt || exit /b 1
+          findstr /C:"DllRegisterServer" exports.txt || exit /b 1
+          findstr /C:"DllUnregisterServer" exports.txt || exit /b 1
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonebridge-vcam
+          path: |
+            packages/vcam/PhoneBridgeCamera.dll
+            packages/vcam/install.bat
+            packages/vcam/uninstall.bat
+          if-no-files-found: error
