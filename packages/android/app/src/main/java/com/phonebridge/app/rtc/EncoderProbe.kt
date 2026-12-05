@@ -87,8 +87,10 @@ object EncoderProbe {
 
             // The advertised max size and max frame rate are independent
             // bounds; at full resolution the real ceiling is usually lower.
+            // getSupportedFrameRatesFor takes (width, height) and returns a
+            // Range<Long> in fps, so the upper bound must be narrowed to Int.
             val fps = runCatching {
-                caps.getSupportedFrameRatesFor(maxW * maxH).let { it.upper }
+                caps.getSupportedFrameRatesFor(maxW, maxH).upper.toInt()
             }.getOrDefault(30)
 
             val candidate = EncoderCapabilities(mime, info.name, maxW, maxH, fps.coerceAtLeast(1))
