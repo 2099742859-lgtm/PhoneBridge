@@ -20,6 +20,7 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
@@ -29,6 +30,32 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+
+/**
+ * Capture / encode presets.
+ *
+ * `minBitrateBps` matters as much as the maximum: libwebrtc starts a fresh
+ * encode around 300 kbps and ramps up over several seconds, which is exactly
+ * the "blurry for the first few seconds, then sharp" behaviour. Asking for a
+ * high floor makes the first keyframe already look right on a LAN.
+ */
+enum class VideoQuality(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val minBitrateBps: Int,
+    val maxBitrateBps: Int,
+) {
+    HD("720p", 1280, 720, 30, 1_500_000, 4_000_000),
+    FHD("1080p", 1920, 1080, 30, 2_500_000, 10_000_000),
+    QHD("2K", 2560, 1440, 30, 4_000_000, 16_000_000);
+
+    companion object {
+        fun fromName(name: String?): VideoQuality =
+            entries.firstOrNull { it.name == name } ?: FHD
+    }
+}
 
 /**
  * Wraps the libwebrtc peer connection.
@@ -72,6 +99,10 @@ class WebRtcClient(
     var micEnabled: Boolean = true
         private set
 
+    /** Current capture preset; changing it restarts the camera in place. */
+    var quality: VideoQuality = VideoQuality.FHD
+        private set
+
     init {
         initializeFactory(context)
         val encoder = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
@@ -97,7 +128,12 @@ class WebRtcClient(
 
         pc.createAnswer(object : SimpleSdpObserver("createAnswer") {
             override fun onCreateSuccess(desc: SessionDescription) {
-                pc.setLocalDescription(SimpleSdpObserver("setLocal"), desc)
+                pc.setLocalDescription(object : SimpleSdpObserver("setLocal") {
+                    override fun onSetSuccess() {
+                        // Encodings only exist once the answer is applied.
+                        applyVideoBitrate()
+                    }
+                }, desc)
                 onAnswer(desc.description)
             }
 
@@ -122,7 +158,10 @@ class WebRtcClient(
         val config = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // GATHER_ONCE instead of GATHER_CONTINUALLY: on a LAN the host
+            // candidate is enough, and continual gathering keeps the socket
+            // busy re-probing STUN long after the session is up.
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             iceCandidatePoolSize = 4
             enableCpuOveruseDetection = true
         }
@@ -239,11 +278,51 @@ class WebRtcClient(
             return
         }
 
+        // libwebrtc's Camera2Session picks the closest supported size that does
+        // not exceed the request, so asking for 1080p on a 720p-only camera
+        // degrades gracefully instead of failing.
         newCapturer.initialize(helper, context, source.capturerObserver)
-        newCapturer.startCapture(1280, 720, 30)
+        newCapturer.startCapture(quality.width, quality.height, quality.fps)
         capturer = newCapturer
         this.facing = facingName
-        Log.d(TAG, "capturing with $deviceName ($facingName)")
+        Log.d(TAG, "capturing with $deviceName ($facingName) at ${quality.width}x${quality.height}@${quality.fps}")
+        applyVideoBitrate()
+    }
+
+    /**
+     * Pins the encoder to the current preset.
+     *
+     * Without this libwebrtc uses a "balanced" degradation strategy and starts
+     * every session near 300 kbps, ramping up over several seconds and
+     * downscaling whenever the CPU estimator twitches — which is exactly the
+     * soft, laggy picture you get on a LAN that has bandwidth to spare.
+     */
+    private fun applyVideoBitrate() {
+        val sender = videoSender ?: return
+        runCatching {
+            val params = sender.parameters
+            if (params.encodings.isNullOrEmpty()) return
+            params.encodings.forEach { encoding ->
+                encoding.minBitrateBps = quality.minBitrateBps
+                encoding.maxBitrateBps = quality.maxBitrateBps
+                encoding.maxFramerate = quality.fps.toDouble()
+            }
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+            val applied = sender.setParameters(params)
+            Log.d(TAG, "bitrate ${quality.label} ${quality.minBitrateBps}..${quality.maxBitrateBps} applied=$applied")
+        }.onFailure { Log.w(TAG, "applyVideoBitrate: ${it.message}") }
+    }
+
+    /** Switches capture preset; restarts the camera in place, keeps the track. */
+    fun setQuality(next: VideoQuality) {
+        if (next == quality) return
+        quality = next
+        if (capturer == null) return
+        val old = capturer
+        capturer = null
+        runCatching { old?.stopCapture() }
+        runCatching { old?.dispose() }
+        startCapturer(facing)
     }
 
     /** Swaps the capturer while keeping the same video track / sender. */

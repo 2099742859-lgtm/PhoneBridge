@@ -180,11 +180,13 @@ export class BridgeLink {
     pc.ontrack = (ev) => {
       if (ev.track.kind === 'video') {
         const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+        this.tuneReceiver(ev.receiver);
         this.hooks.onPhoneStream(stream);
         this.hooks.onLog('ok', '已接收手机摄像头画面');
       } else {
         // Phone microphone: keep the transceiver alive but do not play it back
         // locally (that would create a feedback loop).
+        this.tuneReceiver(ev.receiver);
         ev.track.enabled = false;
       }
     };
@@ -193,6 +195,9 @@ export class BridgeLink {
       const state = pc.connectionState;
       if (state === 'connected') {
         this.hooks.onState('connected');
+        // Re-apply once media is flowing: setParameters is a no-op before the
+        // first packets and some builds reset the target on renegotiation.
+        for (const receiver of pc.getReceivers()) this.tuneReceiver(receiver);
         this.startStats();
       } else if (state === 'failed' || state === 'disconnected') {
         this.hooks.onState(state === 'failed' ? 'failed' : 'signaling', state);
@@ -237,6 +242,29 @@ export class BridgeLink {
       }
     } catch (err) {
       this.hooks.onLog('error', `信令处理失败: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Chromium keeps a 200–500 ms jitter buffer by default. On a LAN where
+   * packets arrive in order that buffer is pure added latency, and it is the
+   * single biggest chunk of the delay you feel when waving at the camera.
+   *
+   * `jitterBufferTarget` (ms) is the modern knob; `playoutDelayHint` (seconds)
+   * is the older one and is still what some Electron builds honour, so both
+   * get pinned. Audio keeps a small floor — zero makes it crackle.
+   */
+  private tuneReceiver(receiver: RTCRtpReceiver): void {
+    const r = receiver as RTCRtpReceiver & {
+      playoutDelayHint?: number;
+      jitterBufferTarget?: number;
+    };
+    const isVideo = receiver.track?.kind === 'video';
+    try {
+      r.jitterBufferTarget = isVideo ? 0 : 60;
+      r.playoutDelayHint = isVideo ? 0 : 0.06;
+    } catch {
+      /* older Chromium without the knob: nothing to do */
     }
   }
 

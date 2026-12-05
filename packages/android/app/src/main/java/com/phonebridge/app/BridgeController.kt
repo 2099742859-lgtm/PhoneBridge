@@ -8,6 +8,7 @@ import android.util.Log
 import com.phonebridge.app.net.DiscoveredHub
 import com.phonebridge.app.net.HubDiscovery
 import com.phonebridge.app.net.PairingApi
+import com.phonebridge.app.rtc.VideoQuality
 import com.phonebridge.app.rtc.WebRtcClient
 import com.phonebridge.app.signaling.SignalingClient
 import com.phonebridge.app.util.Protocol
@@ -42,6 +43,7 @@ data class UiState(
     val facing: String = "front",
     val torch: Boolean = false,
     val hasFlash: Boolean = false,
+    val quality: VideoQuality = VideoQuality.FHD,
     val micMuted: Boolean = false,
     val listening: Boolean = false,
     val partialText: String = "",
@@ -134,6 +136,11 @@ class BridgeController(private val app: Application) {
             discovery = HubDiscovery(app) { hubs -> _state.update { it.copy(discovered = hubs) } }
             discovery?.start()
         }
+        // Restore the capture preset before any session starts so the very
+        // first frame is already at the right size.
+        val savedQuality = VideoQuality.fromName(prefs.getString(KEY_QUALITY, null))
+        rtc.setQuality(savedQuality)
+        _state.update { it.copy(quality = savedQuality) }
         val savedToken = prefs.getString(KEY_TOKEN, null)
         val savedHost = prefs.getString(KEY_HOST, null)
         if (!savedToken.isNullOrBlank() && !savedHost.isNullOrBlank()) {
@@ -429,6 +436,13 @@ class BridgeController(private val app: Application) {
         _state.update { it.copy(volume = value) }
     }
 
+    fun setQuality(next: VideoQuality) {
+        if (next == _state.value.quality) return
+        rtc.setQuality(next)
+        prefs.edit().putString(KEY_QUALITY, next.name).apply()
+        _state.update { it.copy(quality = next) }
+    }
+
     /* ---------------------------------- voice ------------------------------- */
 
     fun startListening() {
@@ -510,5 +524,6 @@ class BridgeController(private val app: Application) {
         const val KEY_HOST = "host"
         const val KEY_PORT = "port"
         const val KEY_ACCOUNT = "account"
+        const val KEY_QUALITY = "quality"
     }
 }

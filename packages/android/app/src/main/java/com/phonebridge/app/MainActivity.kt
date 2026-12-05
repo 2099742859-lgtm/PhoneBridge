@@ -54,6 +54,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.phonebridge.app.rtc.VideoQuality
 import com.phonebridge.app.ui.PhoneBridgeTheme
 import com.phonebridge.app.util.Protocol
 import org.webrtc.EglBase
@@ -266,6 +267,26 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                 mirror = state.facing == "front",
                 modifier = Modifier.fillMaxSize(),
             )
+
+            Row(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                VideoQuality.entries.forEach { preset ->
+                    val active = state.quality == preset
+                    FilledTonalButton(
+                        onClick = { controller.setQuality(preset) },
+                        contentPadding = tinyPadding(),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (active) MaterialTheme.colorScheme.primary
+                            else Color.Black.copy(alpha = 0.45f),
+                            contentColor = if (active) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        ),
+                    ) { Text(preset.label, fontSize = 11.sp) }
+                }
+            }
 
             Row(
                 Modifier
