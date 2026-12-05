@@ -1,10 +1,27 @@
 import { BrowserWindow, clipboard, ipcMain, shell } from 'electron';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import QRCode from 'qrcode';
 import type { Account } from '@phonebridge/server';
 import type { BridgeHandle } from '@phonebridge/server';
-import type { AppInfo, DeviceFlowPoll, DeviceFlowStart, PairCode, SessionInfo } from '../shared/api';
+import type {
+  AppInfo,
+  DesktopSettings,
+  DiagItem,
+  DiagReport,
+  PairCode,
+  SessionInfo,
+} from '../shared/api';
 import { Settings } from './settings';
 import { typeText } from './input-injector';
+
+const run = promisify(execFile);
+
+const VCAM_CLSID = '{7B1E9C2A-4D3F-4A6B-9E21-5C8D0F3A7B14}';
+const VCAM_PORT = 8789;
+const FIREWALL_RULE = 'PhoneBridge LAN';
 
 interface Deps {
   handle: BridgeHandle;
@@ -12,8 +29,29 @@ interface Deps {
   appName: string;
   version: string;
   localAddress: string;
-  oauthConfigured: boolean;
   emit: (event: { type: string; payload?: unknown }) => void;
+}
+
+/** Runs a command elevated. Returns false when the user dismisses the UAC prompt. */
+async function runElevated(file: string, args: string[]): Promise<boolean> {
+  const list = args.map((a) => `'${a.replace(/'/g, "''")}'`).join(',');
+  const script = `Start-Process -FilePath '${file}' -ArgumentList @(${list}) -Verb RunAs -Wait`;
+  try {
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findVcamDll(): string {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'vcam', 'PhoneBridgeCamera.dll'),
+    path.join(process.resourcesPath ?? '', 'PhoneBridgeCamera.dll'),
+    path.join(process.cwd(), 'packages', 'vcam', 'PhoneBridgeCamera.dll'),
+    path.join(process.cwd(), 'vcam', 'PhoneBridgeCamera.dll'),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p)) ?? '';
 }
 
 export function registerIpc(deps: Deps): void {
@@ -35,40 +73,29 @@ export function registerIpc(deps: Deps): void {
     version: deps.version,
     platform: process.platform,
     port: handle.port,
-    hubUrl: `http://${deps.localAddress}:${handle.port}`,
-    addresses: handle.addresses,
-    oauthConfigured: deps.oauthConfigured,
     localAddress: deps.localAddress,
+    addresses: handle.addresses,
+    offline: true,
   }));
 
-  /* ---------------------------------- auth ---------------------------------- */
+  /* -------------------------------- identity -------------------------------- */
 
   ipcMain.handle('auth:session', (): SessionInfo => ({
     token: settings.getToken(),
     account: settings.getAccount(),
   }));
 
-  ipcMain.handle('auth:device:start', async (): Promise<DeviceFlowStart> => {
-    const flow = await api<DeviceFlowStart>('/api/auth/device/start', { method: 'POST', body: '{}' });
-    if (flow.verificationUri) void shell.openExternal(flow.verificationUri);
-    return flow;
-  });
-
-  ipcMain.handle('auth:device:poll', async (_e, deviceCode: string): Promise<DeviceFlowPoll> => {
-    const res = await api<{ status?: string; token?: string; account?: Account }>('/api/auth/device/poll', {
-      method: 'POST',
-      body: JSON.stringify({ deviceCode }),
-    });
-    if (res.token && res.account) {
-      settings.setSession(res.token, res.account);
-      deps.emit({ type: 'auth:changed', payload: res.account });
-      return { status: 'ok', token: res.token, account: res.account };
+  /**
+   * PhoneBridge is offline-only, so "logging in" is just asking the local hub
+   * for the machine-local account. This is idempotent and needs no network.
+   */
+  ipcMain.handle('auth:ensure', async (): Promise<SessionInfo> => {
+    const existing = settings.getToken();
+    if (existing) {
+      const account = settings.getAccount();
+      if (account) return { token: existing, account };
     }
-    return { status: (res.status as 'pending') ?? 'pending' };
-  });
-
-  ipcMain.handle('auth:local', async (): Promise<SessionInfo> => {
-    const res = await api<{ token: string; account: Account }>('/api/auth/local', {
+    const res = await api<{ token: string; account: Account }>('/api/auth/session', {
       method: 'POST',
       body: JSON.stringify({ name: '本机用户' }),
     });
@@ -77,27 +104,42 @@ export function registerIpc(deps: Deps): void {
     return { token: res.token, account: res.account };
   });
 
-  ipcMain.handle('auth:logout', () => {
-    settings.clearSession();
-    deps.emit({ type: 'auth:changed', payload: null });
-  });
-
   /* --------------------------------- pairing -------------------------------- */
 
-  ipcMain.handle('pair:code', async (): Promise<PairCode> => {
-    const token = settings.getToken();
-    if (!token) throw new Error('Not signed in');
-    const res = await api<{ code: string; expiresAt: number; ttlMs: number; wsUrl: string; httpUrl: string }>('/api/pair/code', {
-      token,
-    });
-    const host = deps.localAddress;
-    const qrPayload = `phonebridge://pair?host=${encodeURIComponent(host)}&port=${handle.port}&code=${res.code}`;
+  ipcMain.handle('pair:code', async (_e, hostOverride?: string): Promise<PairCode> => {
+    let token = settings.getToken();
+    if (!token) {
+      const created = await api<{ token: string; account: Account }>('/api/auth/session', {
+        method: 'POST',
+        body: JSON.stringify({ name: '本机用户' }),
+      });
+      settings.setSession(created.token, created.account);
+      token = created.token;
+    }
+    const res = await api<{ code: string; expiresAt: number; ttlMs: number; wsUrl: string; httpUrl: string }>(
+      '/api/pair/code',
+      { token },
+    );
+
+    // The HTTP request above goes over loopback, so the URL the hub echoes back
+    // is 127.0.0.1 — useless for a phone. Rebuild it from the real LAN address.
+    const wanted = hostOverride || settings.get().pairHost;
+    const host =
+      (wanted && handle.addresses.some((a) => a.address === wanted) ? wanted : '') ||
+      deps.localAddress;
+    const httpUrl = `http://${host}:${handle.port}/`;
+    const wsUrl = `ws://${host}:${handle.port}/ws`;
+    // A `phonebridge://` QR is invisible to WeChat / the system camera, so the
+    // code encodes a normal HTTP link. Any scanner opens it, the hub serves a
+    // page that shows the code and hands off to the app.
+    const qrPayload = `http://${host}:${handle.port}/pair?code=${res.code}&host=${host}%3A${handle.port}`;
     const qrDataUrl = await QRCode.toDataURL(qrPayload, {
       margin: 1,
       width: 320,
       color: { dark: '#0f1115', light: '#ffffff' },
     });
-    return { ...res, qrDataUrl, qrPayload };
+    if (wanted !== host) settings.set({ pairHost: host });
+    return { ...res, httpUrl, wsUrl, qrDataUrl, qrPayload, host, port: handle.port };
   });
 
   /* --------------------------------- devices -------------------------------- */
@@ -129,7 +171,149 @@ export function registerIpc(deps: Deps): void {
   /* -------------------------------- settings -------------------------------- */
 
   ipcMain.handle('settings:get', () => settings.get());
-  ipcMain.handle('settings:set', (_e, patch) => settings.set(patch));
+  ipcMain.handle('settings:set', (_e, patch: Partial<DesktopSettings>) => settings.set(patch));
+
+  /* ------------------------------ diagnostics ------------------------------- */
+
+  async function checkFirewall(): Promise<DiagItem> {
+    if (process.platform !== 'win32') {
+      return { id: 'firewall', title: '防火墙', level: 'info', detail: '非 Windows 平台，跳过检查' };
+    }
+    try {
+      await run('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE}`]);
+      return { id: 'firewall', title: '防火墙放行', level: 'ok', detail: `已存在规则「${FIREWALL_RULE}」` };
+    } catch {
+      return {
+        id: 'firewall',
+        title: '防火墙放行',
+        level: 'warn',
+        detail: `没有找到「${FIREWALL_RULE}」规则。Windows 默认会拦截入站连接，手机将无法连上电脑。点右侧按钮一键放行。`,
+        fix: 'open-firewall',
+      };
+    }
+  }
+
+  async function checkVcam(): Promise<DiagItem> {
+    if (process.platform !== 'win32') {
+      return { id: 'vcam', title: '虚拟摄像头', level: 'info', detail: '仅 Windows 支持' };
+    }
+    let registered = false;
+    try {
+      await run('reg', ['query', `HKCR\\CLSID\\${VCAM_CLSID}\\InprocServer32`, '/ve']);
+      registered = true;
+    } catch {
+      registered = false;
+    }
+    const dll = findVcamDll();
+    if (registered) {
+      return { id: 'vcam', title: '虚拟摄像头', level: 'ok', detail: 'PhoneBridge Camera 已注册' };
+    }
+    return {
+      id: 'vcam',
+      title: '虚拟摄像头',
+      level: dll ? 'warn' : 'fail',
+      detail: dll
+        ? '驱动文件在，但还没注册到系统。点右侧按钮注册（需要一次管理员授权）。'
+        : '没有找到 PhoneBridgeCamera.dll。请下载 PhoneBridge-vcam 压缩包，解压后把 PhoneBridgeCamera.dll 放到程序目录，或直接运行里面的 install.bat。',
+      fix: dll ? 'install-vcam' : undefined,
+    };
+  }
+
+  async function checkVcamStream(): Promise<DiagItem> {
+    try {
+      const res = await fetch(`http://127.0.0.1:${VCAM_PORT}/health`, { signal: AbortSignal.timeout(1500) });
+      const body = (await res.json()) as { frames?: number };
+      const frames = body.frames ?? 0;
+      return {
+        id: 'vcam-stream',
+        title: '虚拟摄像头帧流',
+        level: frames > 0 ? 'ok' : 'warn',
+        detail: frames > 0 ? `已推送 ${frames} 帧` : '帧服务在跑，但还没有帧。手机连上并出画面后才会开始推。',
+      };
+    } catch {
+      return { id: 'vcam-stream', title: '虚拟摄像头帧流', level: 'fail', detail: `端口 ${VCAM_PORT} 没有响应` };
+    }
+  }
+
+  async function checkHub(): Promise<DiagItem> {
+    try {
+      await api<{ ok: boolean }>('/api/health');
+      return { id: 'hub', title: '中枢服务', level: 'ok', detail: `127.0.0.1:${handle.port} 正常` };
+    } catch (err) {
+      return { id: 'hub', title: '中枢服务', level: 'fail', detail: `无法访问: ${(err as Error).message}` };
+    }
+  }
+
+  function checkAddresses(): DiagItem {
+    const list = handle.addresses;
+    const lan = list.filter((a) => a.kind === 'lan');
+    if (!lan.length) {
+      return {
+        id: 'address',
+        title: '局域网地址',
+        level: 'fail',
+        detail: '没有找到可用的局域网 IP。请确认电脑已连上 Wi-Fi 或有线网络。',
+      };
+    }
+    const extra = list.filter((a) => a.kind !== 'lan');
+    return {
+      id: 'address',
+      title: '局域网地址',
+      level: 'ok',
+      detail:
+        `手机请连 ${lan[0].address}:${handle.port}` +
+        (extra.length ? `（已忽略 ${extra.length} 个虚拟网卡：${extra.map((a) => a.iface).join('、')}）` : ''),
+    };
+  }
+
+  ipcMain.handle('diag:run', async (): Promise<DiagReport> => {
+    const items: DiagItem[] = [];
+    items.push(checkAddresses());
+    items.push(await checkHub());
+    items.push(await checkFirewall());
+    items.push(await checkVcam());
+    items.push(await checkVcamStream());
+    return { at: Date.now(), items };
+  });
+
+  ipcMain.handle('diag:fix', async (_e, kind: string): Promise<{ ok: boolean; message: string }> => {
+    if (kind === 'open-firewall') {
+      const ok = await runElevated('netsh', [
+        'advfirewall',
+        'firewall',
+        'add',
+        'rule',
+        `name=${FIREWALL_RULE}`,
+        'dir=in',
+        'action=allow',
+        'protocol=TCP',
+        `localport=${handle.port}`,
+        'profile=private,domain',
+      ]);
+      return {
+        ok,
+        message: ok ? `已放行 TCP ${handle.port}（专用/域网络）` : '需要管理员权限，你取消了授权',
+      };
+    }
+    if (kind === 'install-vcam') {
+      const dll = findVcamDll();
+      if (!dll) return { ok: false, message: '没有找到 PhoneBridgeCamera.dll' };
+      const ok = await runElevated('regsvr32', ['/s', dll]);
+      return {
+        ok,
+        message: ok ? '虚拟摄像头已注册，重开微信/Zoom 即可看到 PhoneBridge Camera' : '注册失败或取消了授权',
+      };
+    }
+    if (kind === 'open-cable') {
+      await shell.openExternal('https://vb-audio.com/Cable/');
+      return { ok: true, message: '已打开 VB-CABLE 下载页' };
+    }
+    if (kind === 'open-device-manager') {
+      await run('cmd', ['/c', 'start', '', 'devmgmt.msc']).catch(() => undefined);
+      return { ok: true, message: '已打开设备管理器' };
+    }
+    return { ok: false, message: `未知操作 ${kind}` };
+  });
 
   /* ---------------------------------- shell --------------------------------- */
 
@@ -138,7 +322,22 @@ export function registerIpc(deps: Deps): void {
     return undefined;
   });
 
-  ipcMain.on('window:minimize', (e) => BrowserWindow.fromWebContents(e.sender)?.minimize());
-  ipcMain.on('window:hide', (e) => BrowserWindow.fromWebContents(e.sender)?.hide());
-  ipcMain.on('window:alwaysOnTop', (e, flag: boolean) => BrowserWindow.fromWebContents(e.sender)?.setAlwaysOnTop(Boolean(flag)));
+  /* ---------------------------------- window -------------------------------- */
+
+  const winOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => BrowserWindow.fromWebContents(e.sender);
+
+  ipcMain.handle('window:setZoom', async (e, factor: number) => {
+    const win = winOf(e);
+    if (!win) return 1;
+    const clamped = Math.min(2, Math.max(0.5, Number(factor) || 1));
+    win.webContents.setZoomFactor(clamped);
+    settings.set({ uiScale: clamped });
+    return clamped;
+  });
+
+  ipcMain.handle('window:getZoom', (e) => winOf(e)?.webContents.getZoomFactor() ?? 1);
+
+  ipcMain.on('window:minimize', (e) => winOf(e)?.minimize());
+  ipcMain.on('window:hide', (e) => winOf(e)?.hide());
+  ipcMain.on('window:alwaysOnTop', (e, flag: boolean) => winOf(e)?.setAlwaysOnTop(Boolean(flag)));
 }

@@ -1,4 +1,4 @@
-import type { BridgeApi, DesktopSettings, DeviceInfo, PairCode } from '../shared/api';
+import type { AddressInfo, BridgeApi, DesktopSettings, DeviceInfo, DiagItem, PairCode } from '../shared/api';
 import { BridgeLink, type LinkState, type PeerLite } from './rtc';
 import { VirtualCamPump } from './vcam';
 
@@ -16,16 +16,17 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 const els = {
   brandDot: $('brandDot'),
-  avatar: $<HTMLImageElement>('avatar'),
-  accName: $('accName'),
-  accSub: $('accSub'),
-  btnLogout: $<HTMLButtonElement>('btnLogout'),
   pairCode: $('pairCode'),
   pairQr: $<HTMLImageElement>('pairQr'),
   pairUrl: $('pairUrl'),
   pairTtl: $('pairTtl'),
+  pairHost: $<HTMLSelectElement>('pairHost'),
+  btnCopyUrl: $<HTMLButtonElement>('btnCopyUrl'),
   btnNewCode: $<HTMLButtonElement>('btnNewCode'),
   devices: $<HTMLUListElement>('devices'),
+  btnRefreshDevices: $<HTMLButtonElement>('btnRefreshDevices'),
+  diagList: $<HTMLUListElement>('diagList'),
+  btnDiag: $<HTMLButtonElement>('btnDiag'),
   connBadge: $('connBadge'),
   hubInfo: $('hubInfo'),
   video: $<HTMLVideoElement>('remoteVideo'),
@@ -61,31 +62,25 @@ const els = {
   vcamBadge: $('vcamBadge'),
   btnVcamOn: $<HTMLButtonElement>('btnVcamOn'),
   btnVcamOff: $<HTMLButtonElement>('btnVcamOff'),
+  btnVcamInstall: $<HTMLButtonElement>('btnVcamInstall'),
   log: $('log'),
   btnClearLog: $<HTMLButtonElement>('btnClearLog'),
-  loginOverlay: $('loginOverlay'),
-  loginStep1: $('loginStep1'),
-  loginStep2: $('loginStep2'),
-  btnGithub: $<HTMLButtonElement>('btnGithub'),
-  btnLocal: $<HTMLButtonElement>('btnLocal'),
-  oauthHint: $('oauthHint'),
-  userCode: $('userCode'),
-  verifyUri: $('verifyUri'),
-  btnOpenVerify: $<HTMLButtonElement>('btnOpenVerify'),
-  loginStatus: $('loginStatus'),
+  zoomValue: $('zoomValue'),
+  btnZoomIn: $<HTMLButtonElement>('btnZoomIn'),
+  btnZoomOut: $<HTMLButtonElement>('btnZoomOut'),
+  btnZoomValue: $<HTMLButtonElement>('btnZoomValue'),
 };
 
 const state: {
-  token: string | null;
   settings: DesktopSettings;
   pair: PairCode | null;
   phoneConnected: boolean;
   facing: 'front' | 'back';
   torch: boolean;
-  verifyUri: string;
-  pollToken: number;
+  addresses: AddressInfo[];
+  /** null means "fit the window automatically". */
+  manualZoom: number | null;
 } = {
-  token: null,
   settings: {
     autoInject: true,
     pushSystemAudio: true,
@@ -95,13 +90,15 @@ const state: {
     micBridge: false,
     micSinkId: '',
     virtualCam: false,
+    uiScale: 0,
+    pairHost: '',
   },
   pair: null,
   phoneConnected: false,
   facing: 'front',
   torch: false,
-  verifyUri: '',
-  pollToken: 0,
+  addresses: [],
+  manualZoom: null,
 };
 
 /* ---------------------------------- helpers --------------------------------- */
@@ -127,6 +124,92 @@ function setConnBadge(text: string, kind: 'on' | 'off' | 'warn'): void {
   els.brandDot.classList.toggle('on', kind === 'on');
 }
 
+/* ------------------------------------ zoom ---------------------------------- */
+
+/**
+ * The UI is scaled with Electron's zoom factor rather than CSS transforms so
+ * that layout, media queries and scrollbars all stay correct.
+ *
+ * `innerWidth * currentZoom` is the window width in CSS pixels *at 100%*, which
+ * is what we want to fit against — using devicePixelRatio would double-count
+ * the OS display scaling and make everything larger on a 125%/150% laptop.
+ */
+const BASE_WIDTH_PX = 1320;
+const BASE_HEIGHT_PX = 840;
+const MIN_ZOOM = 0.55;
+const MAX_ZOOM = 1.4;
+
+function autoZoomFactor(): number {
+  const logicalW = window.innerWidth * currentZoom;
+  const logicalH = window.innerHeight * currentZoom;
+  const factor = Math.min(logicalW / BASE_WIDTH_PX, logicalH / BASE_HEIGHT_PX);
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(factor * 20) / 20));
+}
+
+function paintZoom(factor: number): void {
+  els.zoomValue.textContent = `${Math.round(factor * 100)}%`;
+}
+
+async function applyZoom(factor: number, remember: boolean): Promise<void> {
+  const applied = await window.bridge.window.setZoom(factor);
+  currentZoom = applied;
+  paintZoom(applied);
+  if (remember) {
+    state.manualZoom = applied;
+    await persist({ uiScale: applied });
+  }
+}
+
+async function resetZoom(): Promise<void> {
+  state.manualZoom = null;
+  await persist({ uiScale: 0 });
+  await applyZoom(autoZoomFactor(), false);
+}
+
+function bindZoom(): void {
+  els.btnZoomIn.onclick = () => void applyZoom(Math.min(MAX_ZOOM, currentZoom + 0.1), true);
+  els.btnZoomOut.onclick = () => void applyZoom(Math.max(MIN_ZOOM, currentZoom - 0.1), true);
+  els.btnZoomValue.onclick = () => void resetZoom();
+
+  // Ctrl/Cmd + wheel zooms; a plain wheel scrolls whatever is under the cursor.
+  window.addEventListener(
+    'wheel',
+    (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      const step = ev.deltaY > 0 ? -0.05 : 0.05;
+      void applyZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, currentZoom + step)), true);
+    },
+    { passive: false },
+  );
+
+  // Ctrl + / Ctrl - / Ctrl 0 keyboard equivalents.
+  window.addEventListener('keydown', (ev) => {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    if (ev.key === '=' || ev.key === '+') {
+      ev.preventDefault();
+      void applyZoom(Math.min(MAX_ZOOM, currentZoom + 0.1), true);
+    } else if (ev.key === '-') {
+      ev.preventDefault();
+      void applyZoom(Math.max(MIN_ZOOM, currentZoom - 0.1), true);
+    } else if (ev.key === '0') {
+      ev.preventDefault();
+      void resetZoom();
+    }
+  });
+
+  let resizeTimer: number | null = null;
+  window.addEventListener('resize', () => {
+    if (state.manualZoom !== null) return;
+    if (resizeTimer) window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      if (state.manualZoom === null) void applyZoom(autoZoomFactor(), false);
+    }, 160);
+  });
+}
+
+let currentZoom = 1;
+
 /* ------------------------------- virtual camera ----------------------------- */
 
 const vcamPump = new VirtualCamPump(els.video, (text, ok) => {
@@ -143,7 +226,7 @@ const link = new BridgeLink({
       setConnBadge('协商中', 'warn');
     } else if (s === 'failed') {
       setConnBadge('连接失败', 'off');
-      log('error', 'WebRTC 连接失败，请检查手机与电脑是否在同一网段');
+      log('error', 'WebRTC 连接失败，请先点左侧「开始检查」');
     } else {
       setConnBadge('等待手机', 'off');
     }
@@ -327,14 +410,34 @@ async function enableAudio(): Promise<void> {
 
 /* ---------------------------------- pairing -------------------------------- */
 
-async function refreshPairCode(): Promise<void> {
-  if (!state.token) return;
+function renderAddresses(list: AddressInfo[], selected: string): void {
+  els.pairHost.innerHTML = '';
+  const visible = list.filter((a) => a.kind !== 'other');
+  if (!visible.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '未检测到局域网地址';
+    els.pairHost.appendChild(opt);
+    return;
+  }
+  for (const addr of visible) {
+    const opt = document.createElement('option');
+    opt.value = addr.address;
+    const hint = addr.kind === 'lan' ? '' : addr.kind === 'vpn' ? '（VPN，手机可能连不上）' : '（虚拟网卡，手机连不上）';
+    opt.textContent = `${addr.iface} · ${addr.address}${hint}`;
+    els.pairHost.appendChild(opt);
+  }
+  if (selected) els.pairHost.value = selected;
+}
+
+async function refreshPairCode(host?: string): Promise<void> {
   try {
-    const pair = await window.bridge.pair.code();
+    const pair = await window.bridge.pair.code(host);
     state.pair = pair;
     els.pairCode.textContent = pair.code;
     els.pairQr.src = pair.qrDataUrl;
-    els.pairUrl.textContent = pair.httpUrl.replace('http://', '');
+    els.pairUrl.textContent = `${pair.host}:${pair.port}`;
+    if (pair.host) els.pairHost.value = pair.host;
     startCountdown();
   } catch (err) {
     log('error', `生成配对码失败: ${(err as Error).message}`);
@@ -393,90 +496,104 @@ async function loadDevices(): Promise<void> {
   }
 }
 
-/* ----------------------------------- auth ---------------------------------- */
+/* --------------------------------- diagnostics ----------------------------- */
 
-function showLogin(): void {
-  els.loginOverlay.classList.remove('hidden');
-  els.loginStep1.hidden = false;
-  els.loginStep2.hidden = true;
-}
+const MARKS: Record<DiagItem['level'], string> = { ok: '✓', warn: '!', fail: '✕', info: 'i' };
 
-function hideLogin(): void {
-  els.loginOverlay.classList.add('hidden');
-}
-
-async function boot(token: string, login: string, avatarUrl?: string): Promise<void> {
-  state.token = token;
-  hideLogin();
-  els.accName.textContent = login;
-  els.accSub.textContent = '已授权';
-  if (avatarUrl) els.avatar.src = avatarUrl;
-
-  const info = await window.bridge.info();
-  els.hubInfo.textContent = `${info.localAddress}:${info.port}`;
-  link.connect(info.port, token);
-  await refreshPairCode();
-  await loadDevices();
-  log('ok', `中枢已启动，手机访问 ${info.hubUrl}`);
-}
-
-async function startGithubLogin(): Promise<void> {
-  els.btnGithub.disabled = true;
-  try {
-    const flow = await window.bridge.auth.startDeviceFlow();
-    if (!flow.configured) {
-      els.oauthHint.textContent = flow.message ?? 'OAuth 未配置';
-      els.btnGithub.disabled = false;
-      return;
+function renderDiag(items: DiagItem[]): void {
+  els.diagList.innerHTML = '';
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = item.level;
+    const mark = document.createElement('span');
+    mark.className = 'mark';
+    mark.textContent = MARKS[item.level];
+    const body = document.createElement('div');
+    body.className = 'diag-body';
+    const title = document.createElement('span');
+    title.className = 'diag-title';
+    title.textContent = item.title;
+    const detail = document.createElement('span');
+    detail.className = 'diag-detail';
+    detail.textContent = item.detail;
+    body.append(title, detail);
+    if (item.fix) {
+      const btn = document.createElement('button');
+      btn.className = 'primary fix-btn';
+      btn.textContent =
+        item.fix === 'open-firewall'
+          ? '一键放行防火墙'
+          : item.fix === 'install-vcam'
+            ? '注册虚拟摄像头'
+            : '打开';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const res = await window.bridge.diag.fix(item.fix!);
+        log(res.ok ? 'ok' : 'error', res.message);
+        btn.disabled = false;
+        void runDiag();
+      };
+      body.appendChild(btn);
     }
-    state.verifyUri = flow.verificationUri ?? '';
-    els.userCode.textContent = flow.userCode ?? '----';
-    els.verifyUri.textContent = state.verifyUri.replace('https://', '');
-    els.loginStep1.hidden = true;
-    els.loginStep2.hidden = false;
-    els.loginStatus.textContent = '等待授权…';
-    const generation = ++state.pollToken;
-    const interval = Math.max(4, flow.interval ?? 5) * 1000;
-    const poll = async (): Promise<void> => {
-      if (generation !== state.pollToken || !flow.deviceCode) return;
-      try {
-        const res = await window.bridge.auth.pollDeviceFlow(flow.deviceCode);
-        if (generation !== state.pollToken) return;
-        if (res.status === 'ok') {
-          log('ok', `GitHub 登录成功：${res.account.login}`);
-          await boot(res.token, res.account.login, res.account.avatarUrl);
-          return;
-        }
-        if (res.status === 'expired' || res.status === 'denied') {
-          els.loginStatus.textContent = res.status === 'expired' ? '验证码已过期，请重新登录' : '授权被取消';
-          els.loginStep1.hidden = false;
-          els.loginStep2.hidden = true;
-          els.btnGithub.disabled = false;
-          return;
-        }
-        els.loginStatus.textContent = '等待你在浏览器里完成授权…';
-      } catch (err) {
-        els.loginStatus.textContent = `轮询失败: ${(err as Error).message}`;
-      }
-      window.setTimeout(poll, interval);
-    };
-    window.setTimeout(poll, interval);
+    li.append(mark, body);
+    els.diagList.appendChild(li);
+  }
+}
+
+/** Renderer-side checks the main process cannot see. */
+async function extraChecks(): Promise<DiagItem[]> {
+  const items: DiagItem[] = [];
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter((d) => d.kind === 'audiooutput');
+    const hasCable = outputs.some((d) => /cable/i.test(d.label));
+    items.push({
+      id: 'cable',
+      title: '虚拟声卡 (VB-CABLE)',
+      level: hasCable ? 'ok' : 'warn',
+      detail: hasCable
+        ? '检测到 CABLE Input，手机麦克风可以接入系统'
+        : '没有检测到 CABLE 设备。想用手机当系统麦克风，需要先装免费的 VB-CABLE。',
+      fix: hasCable ? undefined : 'open-cable',
+    });
   } catch (err) {
-    els.oauthHint.textContent = `启动授权失败: ${(err as Error).message}`;
-    els.btnGithub.disabled = false;
+    items.push({ id: 'cable', title: '虚拟声卡', level: 'info', detail: `无法枚举音频设备: ${(err as Error).message}` });
+  }
+  items.push({
+    id: 'phone',
+    title: '手机连接',
+    level: state.phoneConnected ? 'ok' : 'warn',
+    detail: state.phoneConnected ? '手机已连上并正在传输' : '手机还没连上。若手机显示已配对，多半是电脑防火墙拦了入站连接。',
+  });
+  return items;
+}
+
+async function runDiag(): Promise<void> {
+  els.btnDiag.disabled = true;
+  try {
+    const report = await window.bridge.diag.run();
+    const extras = await extraChecks();
+    renderDiag([...report.items, ...extras]);
+    const bad = [...report.items, ...extras].filter((i) => i.level === 'fail' || i.level === 'warn').length;
+    log(bad ? 'warn' : 'ok', bad ? `自检完成，${bad} 项需要处理` : '自检完成，全部正常');
+  } catch (err) {
+    log('error', `自检失败: ${(err as Error).message}`);
+  } finally {
+    els.btnDiag.disabled = false;
   }
 }
 
 /* ---------------------------------- wiring --------------------------------- */
 
 function bindUi(): void {
-  els.btnNewCode.onclick = () => void refreshPairCode();
-  els.btnLogout.onclick = async () => {
-    await window.bridge.auth.logout();
-    link.destroy();
-    state.token = null;
-    showLogin();
+  els.btnNewCode.onclick = () => void refreshPairCode(els.pairHost.value);
+  els.pairHost.onchange = () => void refreshPairCode(els.pairHost.value);
+  els.btnCopyUrl.onclick = async () => {
+    await window.bridge.input.copy(els.pairUrl.textContent ?? '');
+    log('info', `已复制地址 ${els.pairUrl.textContent}`);
   };
+  els.btnRefreshDevices.onclick = () => void loadDevices();
+  els.btnDiag.onclick = () => void runDiag();
 
   els.autoInject.onchange = () => void persist({ autoInject: els.autoInject.checked });
   els.autoSubmit.onchange = () => void persist({ autoSubmit: els.autoSubmit.checked });
@@ -573,18 +690,14 @@ function bindUi(): void {
     vcamPump.stop();
     await persist({ virtualCam: false });
   };
+  els.btnVcamInstall.onclick = async () => {
+    const res = await window.bridge.diag.fix('install-vcam');
+    log(res.ok ? 'ok' : 'error', res.message);
+    void runDiag();
+  };
 
   els.btnClearLog.onclick = () => {
     els.log.innerHTML = '';
-  };
-
-  els.btnGithub.onclick = () => void startGithubLogin();
-  els.btnOpenVerify.onclick = () => {
-    if (state.verifyUri) void window.bridge.shell.open(state.verifyUri);
-  };
-  els.btnLocal.onclick = async () => {
-    const session = await window.bridge.auth.local();
-    if (session.token && session.account) await boot(session.token, session.account.login);
   };
 
   window.bridge.onHubEvent((ev) => {
@@ -624,31 +737,50 @@ function snapshot(): void {
 
 async function main(): Promise<void> {
   bindUi();
+  bindZoom();
+
   const info = await window.bridge.info();
+  state.addresses = info.addresses;
   els.hubInfo.textContent = `${info.localAddress}:${info.port}`;
+  renderAddresses(info.addresses, info.localAddress);
+
   state.settings = await window.bridge.settings.get();
   els.autoInject.checked = state.settings.autoInject;
   els.autoSubmit.checked = state.settings.autoSubmit;
   els.pushAudioAuto.checked = state.settings.pushSystemAudio;
   els.micAuto.checked = state.settings.micBridge;
   els.vcamBadge.textContent = state.settings.virtualCam ? '等待手机' : '未启用';
-  void refreshAudioOutputs();
 
-  if (!info.oauthConfigured) {
-    els.btnGithub.disabled = true;
-    els.oauthHint.textContent = '未检测到 GITHUB_CLIENT_ID，可先用本地模式；配置后即可用 GitHub 登录。';
-  }
-
-  const session = await window.bridge.auth.session();
-  if (session.token && session.account) {
-    await boot(session.token, session.account.login, session.account.avatarUrl);
+  // Restore the saved zoom, or fit the window on first launch.
+  if (state.settings.uiScale > 0) {
+    state.manualZoom = state.settings.uiScale;
+    await applyZoom(state.settings.uiScale, false);
   } else {
-    showLogin();
-    setConnBadge('未登录', 'off');
+    await applyZoom(autoZoomFactor(), false);
+  }
+  currentZoom = await window.bridge.window.getZoom();
+  paintZoom(currentZoom);
+
+  // No sign-in: the hub always hands out the local account.
+  const session = await window.bridge.auth.ensure();
+  if (!session.token) {
+    log('error', '无法创建本地会话，中枢可能没有启动');
+    return;
   }
 
+  link.connect(info.port, session.token);
+  await refreshPairCode(state.settings.pairHost || info.localAddress);
+  await loadDevices();
+  void refreshAudioOutputs();
   setPhoneState(false);
-  log('info', 'PhoneBridge 已启动');
+
+  log('ok', `中枢已启动（完全离线）· 手机访问 ${info.localAddress}:${info.port}`);
+  if (info.localAddress.startsWith('127.')) {
+    log('warn', '没有找到局域网地址，请确认电脑已连上 Wi-Fi 或有线网络');
+  }
+
+  // Run the self-check once so problems are visible immediately.
+  void runDiag();
 }
 
 void main();

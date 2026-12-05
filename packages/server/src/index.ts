@@ -10,9 +10,9 @@ import { PairingService } from './pairing';
 import { Store } from './store';
 
 export * from './protocol';
-export { localAddresses } from './discovery';
+export { localAddresses, preferredAddress } from './discovery';
 export type { HubConfig } from './config';
-export type { LanAddress } from './discovery';
+export type { LanAddress, AddressKind } from './discovery';
 
 export interface BridgeHandle {
   port: number;
@@ -51,14 +51,18 @@ async function listen(server: http.Server, port: number, host: string): Promise<
 }
 
 /**
- * Boots the whole LAN hub: REST API (OAuth + pairing), WebSocket signaling and
- * mDNS advertising. Used by the Electron main process and by the standalone CLI.
+ * Boots the whole LAN hub: REST API (local session + pairing), WebSocket
+ * signaling and mDNS advertising. Everything stays on the local network — the
+ * hub never makes an outbound request.
  */
 export async function startBridge(input: Partial<HubConfig> & { dataDir: string; verbose?: boolean }): Promise<BridgeHandle> {
   const config = normalizeConfig(input);
   const log = new Logger('hub', Boolean(input.verbose));
   const store = new Store(config.dataDir);
   const pairing = new PairingService();
+  // The hub is created after the express app, but unpairing needs to reach the
+  // live peer registry — hence the indirection.
+  let hubRef: Hub | null = null;
   const app = createApp(
     store,
     pairing,
@@ -66,10 +70,9 @@ export async function startBridge(input: Partial<HubConfig> & { dataDir: string;
       appName: config.appName,
       version: config.version,
       port: config.port,
-      githubClientId: config.githubClientId,
-      githubScopes: config.githubScopes,
       publicDir: config.publicDir,
       dataDir: config.dataDir,
+      onDeviceRevoked: (deviceId) => hubRef?.kickDevice(deviceId),
     },
     log,
   );
@@ -78,6 +81,7 @@ export async function startBridge(input: Partial<HubConfig> & { dataDir: string;
   const port = await listen(server, config.port ?? DEFAULT_PORT, config.host);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4 * 1024 * 1024 });
   const hub = new Hub(store, log, { name: config.appName, version: config.version, port });
+  hubRef = hub;
   hub.start();
 
   wss.on('connection', (ws, req) => {
@@ -95,9 +99,7 @@ export async function startBridge(input: Partial<HubConfig> & { dataDir: string;
   for (const addr of addresses) {
     log.info(`  → reachable at http://${addr.address}:${port}  (${addr.iface})`);
   }
-  if (!config.githubClientId) {
-    log.warn('GitHub OAuth is not configured — running in local mode. Set PHONEBRIDGE_GITHUB_CLIENT_ID to enable OAuth.');
-  }
+  log.info('offline mode — no external services are contacted');
 
   return {
     port,

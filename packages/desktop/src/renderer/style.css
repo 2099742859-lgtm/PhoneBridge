@@ -33,22 +33,29 @@ body {
   user-select: none;
 }
 
+/* Layout is fluid: the sidebar and the right column have clamped widths so the
+   video keeps as much room as possible, and every column scrolls on its own.
+   Combined with Electron's zoom factor this stays usable from 900px to 4K. */
 #app {
-  display: grid;
-  grid-template-columns: 300px 1fr;
+  display: flex;
   height: 100vh;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* ------------------------------- sidebar ------------------------------- */
 
 .sidebar {
+  flex: 0 0 clamp(248px, 21vw, 330px);
   background: var(--bg-soft);
   border-right: 1px solid var(--border);
-  padding: 18px 16px;
+  padding: 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
 }
 
 .brand {
@@ -60,6 +67,17 @@ body {
   letter-spacing: 0.2px;
 }
 
+.brand .tag {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ok);
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
 .dot {
   width: 9px;
   height: 9px;
@@ -67,6 +85,7 @@ body {
   background: var(--danger);
   box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.14);
   transition: background 0.25s ease, box-shadow 0.25s ease;
+  flex: none;
 }
 
 .dot.on {
@@ -74,46 +93,17 @@ body {
   box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.16);
 }
 
-.account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-}
-
-.account img {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--panel-2);
-  object-fit: cover;
-}
-
-.acc-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.acc-text > div:first-child {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 12px;
+  flex: none;
 }
 
 .panel h3 {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
@@ -121,6 +111,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .pair {
@@ -131,11 +122,12 @@ body {
 
 .code {
   font-family: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
-  font-size: 25px;
+  font-size: clamp(19px, 1.6vw, 26px);
   letter-spacing: 3px;
   font-weight: 700;
   color: var(--accent-2);
   flex: 1;
+  min-width: 0;
   text-align: center;
   padding: 10px 4px;
   background: rgba(59, 130, 246, 0.08);
@@ -144,18 +136,31 @@ body {
 }
 
 .qr {
-  width: 74px;
-  height: 74px;
+  width: clamp(62px, 6vw, 82px);
+  height: clamp(62px, 6vw, 82px);
   border-radius: 8px;
   background: #fff;
   padding: 3px;
+  flex: none;
+}
+
+.addr-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+  align-items: center;
+}
+
+.addr-row select {
+  flex: 1;
+  min-width: 0;
 }
 
 .url {
   font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 11.5px;
-  color: var(--muted);
-  margin: 8px 0 10px;
+  color: var(--accent-2);
+  margin: 6px 0 10px;
   word-break: break-all;
   user-select: text;
 }
@@ -183,6 +188,7 @@ body {
 
 .devices li .name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -201,25 +207,93 @@ body {
   color: var(--danger);
 }
 
+/* --------------------------------- diagnostics ------------------------- */
+
+.diag {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diag li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.diag li .diag-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.diag li .diag-title {
+  font-weight: 600;
+  display: block;
+  margin-bottom: 2px;
+}
+
+.diag li .diag-detail {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.diag .mark {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.diag .ok .mark {
+  color: var(--ok);
+}
+.diag .warn .mark {
+  color: var(--warn);
+}
+.diag .fail .mark {
+  color: var(--danger);
+}
+.diag .info .mark {
+  color: var(--muted);
+}
+
+.diag .fix-btn {
+  margin-top: 6px;
+  font-size: 11.5px;
+  padding: 4px 10px;
+}
+
 .foot {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: none;
 }
 
 /* --------------------------------- main -------------------------------- */
 
 .main {
-  display: grid;
-  grid-template-columns: 1fr 330px;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
   gap: 14px;
   padding: 14px;
-  min-width: 0;
+  overflow: hidden;
 }
 
 .stage {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   background: #08090c;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -227,7 +301,6 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 0;
 }
 
 #remoteVideo {
@@ -255,6 +328,7 @@ body {
   gap: 6px;
   color: var(--muted);
   text-align: center;
+  padding: 20px;
 }
 
 .placeholder.hidden {
@@ -290,13 +364,24 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   backdrop-filter: blur(10px);
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.toolbar::-webkit-scrollbar {
+  display: none;
 }
 
 .side {
+  flex: 0 0 clamp(272px, 25vw, 380px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
 }
 
 .card {
@@ -307,12 +392,14 @@ body {
   display: flex;
   flex-direction: column;
   gap: 9px;
+  flex: none;
 }
 
 .card header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .card h3 {
@@ -322,8 +409,8 @@ body {
 }
 
 .log-card {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 auto;
+  min-height: 120px;
 }
 
 #log {
@@ -337,7 +424,7 @@ body {
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
-  max-height: 100%;
+  min-height: 80px;
 }
 
 #log .err {
@@ -349,7 +436,7 @@ body {
 
 textarea {
   width: 100%;
-  min-height: 96px;
+  min-height: 84px;
   resize: vertical;
   background: var(--bg);
   color: var(--text);
@@ -377,6 +464,7 @@ select {
   font-family: inherit;
   font-size: 12.5px;
   outline: none;
+  text-overflow: ellipsis;
 }
 
 select:focus {
@@ -425,6 +513,7 @@ button {
   color: var(--text);
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  white-space: nowrap;
 }
 
 button:hover {
@@ -462,12 +551,8 @@ button.ghost:hover {
 }
 
 button.small {
-  padding: 4px 9px;
+  padding: 3px 9px;
   font-size: 11.5px;
-}
-
-button.wide {
-  width: 100%;
 }
 
 .toolbar button {
@@ -489,6 +574,7 @@ button.wide {
   border-radius: 999px;
   font-weight: 600;
   letter-spacing: 0.2px;
+  white-space: nowrap;
 }
 
 .badge.off {
@@ -518,52 +604,109 @@ button.wide {
   font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
-/* -------------------------------- overlay ------------------------------ */
+/* --------------------------------- zoombar ----------------------------- */
 
-.overlay {
+.zoombar {
   position: fixed;
-  inset: 0;
-  background: rgba(8, 9, 12, 0.82);
-  backdrop-filter: blur(8px);
+  right: 16px;
+  bottom: 14px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  z-index: 50;
-}
-
-.overlay.hidden {
-  display: none;
-}
-
-.login-card {
-  width: 380px;
-  background: var(--panel);
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(23, 28, 38, 0.92);
   border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 26px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(8px);
+  z-index: 40;
 }
 
-.login-card h2 {
-  margin: 0;
-  font-size: 19px;
+.zoombar button {
+  padding: 4px 10px;
+  font-size: 12px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  min-width: 30px;
 }
 
-.usercode {
+.zoombar button:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.zoombar #btnZoomValue {
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: 6px;
-  text-align: center;
-  padding: 14px;
-  border-radius: 12px;
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px dashed rgba(59, 130, 246, 0.4);
-  color: var(--accent-2);
-  user-select: text;
+  font-size: 11.5px;
+  min-width: 46px;
+}
+
+/* ------------------------------- responsive ---------------------------- */
+
+/* Narrow window: put the cards under the video and let the whole area scroll. */
+@media (max-width: 1180px) {
+  .main {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .stage {
+    flex: 0 0 auto;
+    height: 46vh;
+    min-height: 220px;
+  }
+
+  .side {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding-right: 0;
+  }
+
+  .log-card {
+    min-height: 160px;
+  }
+}
+
+@media (max-width: 900px) {
+  #app {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .sidebar {
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    overflow: visible;
+    max-height: none;
+  }
+
+  .main {
+    overflow: visible;
+    padding: 12px;
+  }
+
+  .stage {
+    height: 40vh;
+  }
+
+  .foot {
+    margin-top: 4px;
+  }
+}
+
+@media (max-width: 620px) {
+  .pair {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .qr {
+    align-self: center;
+    width: 96px;
+    height: 96px;
+  }
 }
 
 ::-webkit-scrollbar {

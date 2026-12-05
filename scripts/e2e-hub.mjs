@@ -163,7 +163,35 @@ try {
   const stranger = await (await fetch(`${base}/api/auth/local`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"x"}' })).json();
   check('second account shares the local account id', stranger.account.id === auth.account.id);
 
-  phone.ws.close();
+  /* ---------------------------- pairing QR landing ------------------------- */
+  const landing = await fetch(`${base}/pair?code=123456&host=192.168.1.9%3A8787`);
+  const landingHtml = await landing.text();
+  check('pair landing page renders', landing.ok && landingHtml.includes('123456'));
+  check('pair landing page hands off to the app', landingHtml.includes('phonebridge://pair'));
+
+  /* ------------------------------- unpairing ------------------------------- */
+  const closeCode = new Promise((resolve) => {
+    phone.ws.on('close', (code) => resolve(code));
+    setTimeout(() => resolve(-1), 4000);
+  });
+  const revoke = await fetch(`${base}/api/devices/${device.deviceId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${auth.token}` },
+  });
+  check('unpair returns ok', revoke.ok);
+  check('unpairing drops the live phone socket', (await closeCode) === 4403);
+
+  const after = await (await fetch(`${base}/api/devices`, { headers: { Authorization: `Bearer ${auth.token}` } })).json();
+  check('unpaired device disappears from the list', !after.devices.some((d) => d.id === device.deviceId));
+
+  const rejected = await new Promise((resolve) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?token=${encodeURIComponent(device.token)}`);
+    ws.on('close', (code) => resolve(code));
+    ws.on('error', () => undefined);
+    setTimeout(() => resolve(-1), 3000);
+  });
+  check('revoked token can no longer connect', rejected === 4403);
+
   const left = await desktop.waitFor((m) => m.type === 'peer.left');
   check('desktop sees the phone leave', left.peer.peerId === phoneHello.peerId);
 

@@ -127,7 +127,9 @@ export class Store {
 
   listDevices(accountId: string): DeviceRecord[] {
     return Object.values(this.data.devices)
-      .filter((d) => d.accountId === accountId)
+      // Revoked devices must disappear from the list, otherwise "unpair" looks
+      // like it silently did nothing.
+      .filter((d) => d.accountId === accountId && !d.revoked)
       .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
   }
 

@@ -15,7 +15,7 @@
 - **电脑声音 → 手机扬声器**：Windows 系统回环捕获（WASAPI loopback），手机当无线音箱用
 - **手机语音 → 电脑输入**：手机端连续听写，识别结果实时打到电脑当前焦点窗口
 - **局域网直连**：WebRTC 点对点，mDNS 自动发现 + 6 位配对码 / 扫码配对
-- **GitHub OAuth 登录**：桌面端用 GitHub Device Flow 授权，配对码与设备绑定到账号
+- **完全离线**：不联网、不登录、不依赖任何第三方服务，全部走本机与局域网
 
 ## 让电脑把手机当硬件用
 
@@ -40,7 +40,7 @@
 │                            │            │                              │
 │  Camera2 ──┐               │            │   ┌── 主进程 ──────────────┐  │
 │  Mic ──────┼─ WebRTC ──────┼── UDP ─────┼───┤ LAN Hub (HTTP + WS)    │  │
-│  Speaker ◄─┘   (P2P)       │            │   │  · GitHub OAuth        │  │
+│  Speaker ◄─┘   (P2P)       │            │   │  · 本地账号（离线）    │  │
 │                            │            │   │  · 配对 / 设备令牌      │  │
 │  SpeechRecognizer ─┐       │            │   │  · 信令中继            │  │
 │                    └─ DataChannel ──────┼───┤  · mDNS 广播           │  │
@@ -67,11 +67,11 @@
 
 ```
 packages/
-  server/    局域网中枢：GitHub OAuth Device Flow、JWT、配对码、WebSocket 信令、mDNS
+  server/    局域网中枢：本地账号 + JWT、配对码、WebSocket 信令、mDNS（零外部依赖）
   desktop/   Electron 桌面端（主进程 + preload + 渲染层）
   android/   Android 客户端（Compose + libwebrtc）
 scripts/
-  e2e-hub.mjs   中枢端到端冒烟测试（20 项断言，CI 会跑）
+  e2e-hub.mjs   中枢端到端冒烟测试（26 项断言，CI 会跑）
 .github/workflows/
   ci.yml / desktop.yml / android.yml / release.yml
 ```
@@ -87,12 +87,11 @@ npm install
 npm run dev          # 编译并启动 Electron
 ```
 
-首次启动会弹出登录框：
+没有登录步骤——桌面端启动时会自动创建本机账号，直接可用。左侧显示 **6 位配对码 + 二维码 + 局域网地址**。
 
-- **使用 GitHub 登录**：走 OAuth Device Flow（需要先配置 Client ID，见下文）
-- **跳过登录（本地模式）**：不配置任何东西也能立刻用，账号为 `local`
+地址下拉框会列出本机所有网卡，并**自动优先选择真实 Wi-Fi / 以太网**，把 WSL、Hyper-V、Docker、VPN 这类虚拟网卡排在后面（它们也在 `172.x` 私网段，选错了手机永远连不上）。
 
-启动后左侧会显示 **6 位配对码 + 二维码 + 局域网地址**。
+连不上时点左侧 **「开始检查」**，会逐项检查：局域网地址、中枢服务、Windows 防火墙、虚拟摄像头注册与帧流，能修的直接给一键修复按钮。
 
 打包安装包：
 
@@ -135,22 +134,7 @@ cd packages/android
 
 ---
 
-## GitHub OAuth 配置（桌面端登录）
-
-1. 打开 <https://github.com/settings/developers> → **New OAuth App**
-   - Application name：`PhoneBridge`
-   - Homepage URL：`http://localhost:8787`
-   - Authorization callback URL：`http://localhost:8787/`（Device Flow 不用回调，但必填）
-2. 创建后进入应用详情，勾选 **Enable Device Flow**（必须，否则拿不到验证码）
-3. 把 Client ID 配给桌面端，任选一种：
-   - 环境变量：`PHONEBRIDGE_GITHUB_CLIENT_ID=Ov23li...`
-   - 文件：写入 `packages/desktop/assets/github-client-id.txt`（打包时会带进安装包）
-
-> Device Flow 不需要 Client Secret，所以安装包里没有密钥，分发是安全的。
-
----
-
-## 用 OAuth 推送代码到 GitHub
+## 开发：用 OAuth 推送代码到 GitHub（与 App 运行无关）
 
 本项目**不使用账号密码**，全部走 OAuth 设备码授权：
 

@@ -10,7 +10,6 @@ async function main() {
   const handle = await startBridge({
     dataDir,
     port: Number(process.env.PHONEBRIDGE_PORT ?? 8787),
-    githubClientId: process.env.PHONEBRIDGE_GITHUB_CLIENT_ID,
     publicDir: process.env.PHONEBRIDGE_PUBLIC_DIR ?? path.resolve(process.cwd(), 'public'),
     verbose: process.env.PHONEBRIDGE_VERBOSE === '1',
   });

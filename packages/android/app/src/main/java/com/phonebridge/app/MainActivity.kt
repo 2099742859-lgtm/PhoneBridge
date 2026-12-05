@@ -250,8 +250,8 @@ private fun LiveScreen(controller: BridgeController, state: UiState) {
                 modifier = Modifier.weight(1f),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(state.account.ifBlank { "本地" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = controller::unpair) { Text("断开", fontSize = 12.sp) }
+            Text("离线模式", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = controller::unpair) { Text("解除配对", fontSize = 12.sp) }
         }
 
         Box(

@@ -42,9 +42,9 @@ Windows 上模拟键盘输入有两条路：
 
 | 关注点 | 做法 |
 | --- | --- |
-| 桌面端身份 | GitHub OAuth Device Flow（无 client secret），或本地模式 |
+| 桌面端身份 | 本机账号（离线）：首次启动由中枢签发 JWT，密钥只存在本机 |
 | 手机身份 | 一次性 6 位配对码 → 独立设备令牌（JWT，含 `did`） |
-| 设备撤销 | 服务端校验 `did` 是否 `revoked`，撤销后 WebSocket 直接 4403 |
+| 设备撤销 | 标记 `revoked` 并立即断开该设备的 WebSocket（4403），列表同步移除；手机收到 4403 后清除令牌回到配对页 |
 | 媒体加密 | WebRTC 强制 DTLS-SRTP |
 | 传输范围 | 只监听局域网，不依赖公网；`network_security_config` 仅放行明文（局域网无证书） |
 | 配对码爆破 | 6 位 + 5 分钟 TTL + 单次使用 + 5 次错误即销毁 |

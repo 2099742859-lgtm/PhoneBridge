@@ -10,7 +10,8 @@ export interface Account {
   login: string;
   name?: string;
   avatarUrl?: string;
-  provider: 'github' | 'local';
+  /** Always `local` — PhoneBridge never talks to an identity provider. */
+  provider: 'local';
 }
 
 export interface PeerInfo {
@@ -121,16 +122,6 @@ export type ServerMessage =
   | ServerPong;
 
 /* --------------------------------- REST API -------------------------------- */
-
-export interface DeviceFlowStart {
-  configured: boolean;
-  userCode?: string;
-  verificationUri?: string;
-  expiresIn?: number;
-  interval?: number;
-  deviceCode?: string;
-  message?: string;
-}
 
 export interface AuthResult {
   token: string;

@@ -86,6 +86,28 @@ export class Hub extends EventEmitter {
       .map((p) => this.toInfo(p));
   }
 
+  /**
+   * Drops every live socket belonging to a device. Unpairing has to be more
+   * than a flag in the store — otherwise the phone stays connected with a
+   * still-valid JWT and the desktop keeps streaming.
+   */
+  kickDevice(deviceId: string, reason = 'device unpaired'): number {
+    let dropped = 0;
+    for (const peer of [...this.peers.values()]) {
+      if (peer.deviceId !== deviceId) continue;
+      dropped += 1;
+      try {
+        this.sendRaw(peer.ws, { type: 'error', code: 'device_revoked', message: reason });
+        peer.ws.close(4403, reason);
+      } catch {
+        /* already gone */
+      }
+      this.peers.delete(peer.id);
+      this.broadcast(peer.accountId, { type: 'peer.left', peer: this.toInfo(peer) }, { role: 'desktop' });
+    }
+    return dropped;
+  }
+
   sendTo(peerId: string, msg: ServerMessage): boolean {
     const peer = this.peers.get(peerId);
     if (!peer || peer.ws.readyState !== WebSocket.OPEN) return false;

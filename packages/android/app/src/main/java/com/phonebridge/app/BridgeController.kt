@@ -184,10 +184,15 @@ class BridgeController(private val app: Application) {
     fun updateCode(value: String) = _state.update { it.copy(codeInput = value.filter { c -> c.isDigit() }.take(6), error = null) }
     fun clearError() = _state.update { it.copy(error = null) }
 
+    /**
+     * Called from a scanned pairing link. Scanning should *connect*, not just
+     * fill three text fields, so this kicks off pairing immediately.
+     */
     fun prefill(hostValue: String, portValue: Int, code: String) {
         _state.update {
             it.copy(hostInput = hostValue, portInput = portValue.toString(), codeInput = code, error = null)
         }
+        if (hostValue.isNotBlank() && code.length == 6) pair()
     }
 
     fun pair() {
@@ -272,6 +277,29 @@ class BridgeController(private val app: Application) {
         connectSocket()
     }
 
+    /** The desktop dropped us: forget the token and surface a clear reason. */
+    private fun handleUnpaired(message: String) {
+        reconnectJob?.cancel()
+        reconnectAttempt = 0
+        signaling?.close()
+        signaling = null
+        rtc.closePeer()
+        desktopPeerId = null
+        token = ""
+        prefs.edit().remove(KEY_TOKEN).apply()
+        _videoTrack.value = null
+        _state.update {
+            it.copy(
+                phase = Phase.NEEDS_PAIR,
+                desktopOnline = false,
+                connected = false,
+                status = "未连接",
+                listening = false,
+                error = message,
+            )
+        }
+    }
+
     /* -------------------------------- signaling ----------------------------- */
 
     private fun connectSocket() {
@@ -291,6 +319,13 @@ class BridgeController(private val app: Application) {
                 override fun onMessage(type: String, json: JSONObject) = handleMessage(type, json)
 
                 override fun onClosed(code: Int, reason: String) {
+                    // 4403 means the desktop unpaired this phone. Retrying would
+                    // loop forever on a token that can never work again, so drop
+                    // the saved pairing and go back to the pairing screen.
+                    if (code == 4403) {
+                        handleUnpaired("已在电脑端解除配对，请重新扫码连接")
+                        return
+                    }
                     _state.update { it.copy(connected = false, desktopOnline = false, status = "连接已断开（$code）") }
                     scheduleReconnect()
                 }

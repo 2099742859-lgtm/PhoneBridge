@@ -12,6 +12,8 @@ const DEFAULTS: DesktopSettings = {
   micBridge: false,
   micSinkId: '',
   virtualCam: false,
+  uiScale: 0,
+  pairHost: '',
 };
 
 interface Persisted extends DesktopSettings {

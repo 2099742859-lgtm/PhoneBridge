@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import type { Account, AuthResult, DeviceFlowStart, PairRedeemResult } from './protocol';
+import type { Account, AuthResult, PairRedeemResult } from './protocol';
 import { SESSION_TTL_SECONDS } from './config';
 import { signToken, verifyToken, type TokenPayload } from './auth';
-import { fetchGithubUser, pollDeviceFlow, startDeviceFlow } from './oauth-github';
 import { PairingService } from './pairing';
 import { Store } from './store';
 import { localAddresses } from './discovery';
@@ -15,20 +14,14 @@ export interface HttpOptions {
   appName: string;
   version: string;
   port: number;
-  githubClientId: string;
-  githubScopes: string;
   publicDir: string;
   dataDir: string;
+  /** Called after a device is unpaired so live sockets can be dropped. */
+  onDeviceRevoked?: (deviceId: string) => void;
 }
 
 interface AuthedRequest extends Request {
   token?: TokenPayload;
-}
-
-interface PendingFlow {
-  clientId: string;
-  createdAt: number;
-  interval: number;
 }
 
 export function createApp(store: Store, pairing: PairingService, opts: HttpOptions, log: Logger): express.Express {
@@ -43,8 +36,6 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
     next();
   });
   app.options('*', (_req, res) => res.sendStatus(204));
-
-  const pendingFlows = new Map<string, PendingFlow>();
 
   const requireAuth = (req: AuthedRequest, res: Response, next: NextFunction) => {
     const header = req.headers.authorization ?? '';
@@ -66,7 +57,7 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
   };
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, name: opts.appName, version: opts.version });
+    res.json({ ok: true, name: opts.appName, version: opts.version, offline: true });
   });
 
   app.get('/api/info', (_req, res) => {
@@ -76,81 +67,29 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
       port: opts.port,
       hostname: os.hostname(),
       addresses: localAddresses(),
-      oauthConfigured: Boolean(opts.githubClientId),
       wsPath: '/ws',
     });
   });
 
-  /* ---------------------------------- OAuth --------------------------------- */
+  /* -------------------------------- identity -------------------------------- */
 
-  app.post('/api/auth/device/start', async (_req, res) => {
-    if (!opts.githubClientId) {
-      const body: DeviceFlowStart = {
-        configured: false,
-        message:
-          'GITHUB_CLIENT_ID is not set. Create a GitHub OAuth App with Device Flow enabled, then set PHONEBRIDGE_GITHUB_CLIENT_ID.',
-      };
-      res.status(200).json(body);
-      return;
-    }
-    try {
-      const grant = await startDeviceFlow(opts.githubClientId, opts.githubScopes);
-      pendingFlows.set(grant.deviceCode, {
-        clientId: opts.githubClientId,
-        createdAt: Date.now(),
-        interval: grant.interval,
-      });
-      const body: DeviceFlowStart = {
-        configured: true,
-        userCode: grant.userCode,
-        verificationUri: grant.verificationUri,
-        expiresIn: grant.expiresIn,
-        interval: grant.interval,
-        deviceCode: grant.deviceCode,
-      };
-      res.json(body);
-    } catch (err) {
-      log.error(`device flow start failed: ${(err as Error).message}`);
-      res.status(502).json({ error: 'oauth_start_failed', message: (err as Error).message });
-    }
+  /**
+   * PhoneBridge runs entirely on the local network, so there is nothing to log
+   * into. This endpoint hands out (and re-hands out) the single local account
+   * and signs a JWT with the machine-local secret. Calling it repeatedly is
+   * safe and idempotent.
+   */
+  app.post('/api/auth/session', (req, res) => {
+    const label = String(req.body?.name ?? '本机用户').slice(0, 40) || '本机用户';
+    const account = store.upsertAccount({ login: 'local', name: label, provider: 'local', providerId: 'local' });
+    const token = signToken({ sub: account.id, role: 'desktop', login: account.login }, store.secret, SESSION_TTL_SECONDS);
+    const body: AuthResult = { token, account, expiresIn: SESSION_TTL_SECONDS };
+    res.json(body);
   });
 
-  app.post('/api/auth/device/poll', async (req, res) => {
-    const deviceCode = String(req.body?.deviceCode ?? '');
-    const flow = pendingFlows.get(deviceCode);
-    if (!flow) {
-      res.status(400).json({ error: 'unknown_flow', message: 'Start the device flow again' });
-      return;
-    }
-    try {
-      const outcome = await pollDeviceFlow(flow.clientId, deviceCode);
-      if (outcome.status !== 'ok') {
-        if (outcome.status === 'expired' || outcome.status === 'denied') pendingFlows.delete(deviceCode);
-        res.status(202).json({ status: outcome.status });
-        return;
-      }
-      pendingFlows.delete(deviceCode);
-      const user = await fetchGithubUser(outcome.accessToken);
-      const account = store.upsertAccount({
-        login: user.login,
-        name: user.name,
-        avatarUrl: user.avatar_url,
-        provider: 'github',
-        providerId: String(user.id),
-      });
-      const token = signToken({ sub: account.id, role: 'desktop', login: account.login }, store.secret, SESSION_TTL_SECONDS);
-      const body: AuthResult = { token, account, expiresIn: SESSION_TTL_SECONDS };
-      log.info(`OAuth login ok: ${account.login}`);
-      res.json(body);
-    } catch (err) {
-      log.error(`device flow poll failed: ${(err as Error).message}`);
-      res.status(502).json({ error: 'oauth_poll_failed', message: (err as Error).message });
-    }
-  });
-
-  /** Local fallback used when no GitHub OAuth App is configured. */
+  /** Kept as an alias so older builds keep working after upgrading. */
   app.post('/api/auth/local', (req, res) => {
-    const label = String(req.body?.name ?? '本机用户').slice(0, 40);
+    const label = String(req.body?.name ?? '本机用户').slice(0, 40) || '本机用户';
     const account = store.upsertAccount({ login: 'local', name: label, provider: 'local', providerId: 'local' });
     const token = signToken({ sub: account.id, role: 'desktop', login: account.login }, store.secret, SESSION_TTL_SECONDS);
     const body: AuthResult = { token, account, expiresIn: SESSION_TTL_SECONDS };
@@ -215,7 +154,7 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
       wsUrl: `ws://${base}/ws`,
       hub: { name: opts.appName, version: opts.version },
     };
-    log.info(`paired device "${deviceName}" (${platform}) for ${account.login}`);
+    log.info(`paired device "${deviceName}" (${platform})`);
     res.json(body);
   });
 
@@ -230,17 +169,58 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
       return;
     }
     store.revokeDevice(device.id);
+    // Marking the record is not enough: the phone is still holding a valid JWT
+    // and an open socket, so it has to be dropped explicitly.
+    opts.onDeviceRevoked?.(device.id);
+    log.info(`unpaired device "${device.name}" (${device.platform})`);
     res.json({ ok: true });
+  });
+
+  /* ------------------------------- pair landing ----------------------------- */
+
+  /**
+   * Target of the pairing QR code. A custom `phonebridge://` URI is invisible to
+   * WeChat / the system camera / most scanner apps, so the QR points at a plain
+   * HTTP URL instead. This page shows the code and hands off to the app when it
+   * is installed, which makes "scan and connect" work with any scanner.
+   */
+  app.get('/pair', (req, res) => {
+    const code = String(req.query.code ?? '').replace(/\D/g, '').slice(0, 6);
+    const host = String(req.query.host ?? req.headers.host ?? `127.0.0.1:${opts.port}`).slice(0, 80);
+    const appLink = `phonebridge://pair?host=${encodeURIComponent(host.split(':')[0])}&port=${opts.port}&code=${code}`;
+    res.type('html').send(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>配对 ${opts.appName}</title>
+<style>
+ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f1115;color:#e7e9ee;margin:0;padding:28px;line-height:1.7;text-align:center}
+ h1{font-size:20px;margin:0 0 6px} .sub{color:#8b93a7;font-size:13px;margin-bottom:22px}
+ .code{font-family:ui-monospace,Consolas,monospace;font-size:40px;letter-spacing:8px;font-weight:700;color:#60a5fa;
+       background:rgba(59,130,246,.1);border:1px dashed rgba(59,130,246,.4);border-radius:14px;padding:18px 10px;margin:0 auto 20px;max-width:340px}
+ .btn{display:inline-block;background:#3b82f6;color:#fff;text-decoration:none;padding:13px 26px;border-radius:12px;font-weight:600;font-size:15px}
+ .tip{color:#8b93a7;font-size:12.5px;margin-top:18px}
+ code{background:#1b1f29;padding:2px 6px;border-radius:6px}
+</style></head>
+<body>
+<h1>${opts.appName} 配对</h1>
+<div class="sub">手机与电脑需连同一个 Wi-Fi</div>
+<div class="code">${code || '------'}</div>
+<p><a class="btn" href="${appLink}">打开 App 并自动填入</a></p>
+<p class="tip">没有自动跳转？在 App 里手动输入地址 <code>${host}</code> 和上面的配对码。<br>
+配对码 5 分钟内有效，只能用一次。</p>
+<script>setTimeout(function(){location.href=${JSON.stringify(appLink)}},900)</script>
+</body></html>`);
   });
 
   /* ------------------------------ APK / landing ----------------------------- */
 
-  const apkPath = opts.publicDir ? path.join(opts.publicDir, 'app-debug.apk') : '';
-  const hasApk = Boolean(apkPath) && fs.existsSync(apkPath);
+  const apkCandidates = opts.publicDir
+    ? ['PhoneBridge.apk', 'app-release.apk', 'app-debug.apk'].map((name) => path.join(opts.publicDir, name))
+    : [];
+  const apkPath = apkCandidates.find((candidate) => fs.existsSync(candidate)) ?? '';
 
   app.get('/', (_req, res) => {
     const addrs = localAddresses();
-    const apkLink = hasApk ? `<p><a class="btn" href="/download/app-debug.apk">下载 Android 客户端 (APK)</a></p>` : '';
+    const apkLink = apkPath ? `<p><a class="btn" href="/download/app.apk">下载 Android 客户端 (APK)</a></p>` : '';
     res.type('html').send(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.appName}</title>
@@ -254,18 +234,18 @@ export function createApp(store: Store, pairing: PairingService, opts: HttpOptio
 </style></head>
 <body><main>
 <h1>${opts.appName}</h1>
-<div class="sub">v${opts.version} · 局域网手机扩展坞</div>
+<div class="sub">v${opts.version} · 局域网手机扩展坞 · 完全离线</div>
 ${apkLink}
 <ol>
   <li>安装手机 App，确保手机与电脑连同一个 Wi-Fi。</li>
-  <li>在电脑端登录并生成 6 位配对码。</li>
+  <li>电脑端会直接显示 6 位配对码，无需登录。</li>
   <li>手机端输入 <code>${addrs[0]?.address ?? '电脑IP'}:${opts.port}</code> 和配对码即可连接。</li>
 </ol>
 </main></body></html>`);
   });
 
-  app.get('/download/app-debug.apk', (_req, res) => {
-    if (!hasApk) {
+  app.get('/download/app.apk', (_req, res) => {
+    if (!apkPath) {
       res.status(404).send('APK not bundled with this build.');
       return;
     }

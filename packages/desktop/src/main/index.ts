@@ -1,7 +1,7 @@
 import { BrowserWindow, app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { localAddresses, startBridge, type BridgeHandle } from '@phonebridge/server';
+import { preferredAddress, startBridge, type BridgeHandle } from '@phonebridge/server';
 import { setupSystemAudioCapture } from './audio';
 import { registerIpc } from './ipc';
 import { Settings } from './settings';
@@ -22,22 +22,6 @@ if (!singleInstance) {
 }
 
 let handle: BridgeHandle | null = null;
-
-function readGithubClientId(): string {
-  const fromEnv = process.env.PHONEBRIDGE_GITHUB_CLIENT_ID;
-  if (fromEnv) return fromEnv.trim();
-  for (const candidate of [
-    path.join(__dirname, '../../assets/github-client-id.txt'),
-    path.join(process.resourcesPath ?? '', 'github-client-id.txt'),
-  ]) {
-    try {
-      if (candidate && fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf8').trim();
-    } catch {
-      /* ignore */
-    }
-  }
-  return '';
-}
 
 function resolvePublicDir(): string {
   const candidates = app.isPackaged
@@ -64,13 +48,11 @@ async function main(): Promise<void> {
   new VirtualCamServer().start();
 
   const settings = new Settings(app.getPath('userData'));
-  const githubClientId = readGithubClientId();
 
   try {
     handle = await startBridge({
       dataDir: app.getPath('userData'),
       port: Number(process.env.PHONEBRIDGE_PORT ?? 8787),
-      githubClientId,
       publicDir: resolvePublicDir(),
       appName: APP_NAME,
       version: app.getVersion(),
@@ -98,14 +80,15 @@ async function main(): Promise<void> {
     emit({ type: 'peer.left', payload: peer });
   });
 
-  const addresses = localAddresses();
+  // Prefer a real Wi-Fi / Ethernet NIC over WSL, Docker or VPN adapters —
+  // otherwise the pairing QR code points at an address the phone cannot route.
+  const best = preferredAddress();
   registerIpc({
     handle,
     settings,
     appName: APP_NAME,
     version: app.getVersion(),
-    localAddress: addresses[0]?.address ?? '127.0.0.1',
-    oauthConfigured: Boolean(githubClientId),
+    localAddress: best?.address ?? '127.0.0.1',
     emit,
   });
 

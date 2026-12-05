@@ -12,15 +12,10 @@
   <body>
     <div id="app">
       <aside class="sidebar">
-        <div class="brand"><span class="dot" id="brandDot"></span> PhoneBridge</div>
-
-        <div class="account" id="account">
-          <img id="avatar" alt="" />
-          <div class="acc-text">
-            <div id="accName">未登录</div>
-            <div class="muted small" id="accSub">—</div>
-          </div>
-          <button class="ghost small" id="btnLogout">退出</button>
+        <div class="brand">
+          <span class="dot" id="brandDot"></span>
+          <span>PhoneBridge</span>
+          <span class="tag" id="offlineTag">离线</span>
         </div>
 
         <section class="panel">
@@ -29,13 +24,30 @@
             <div class="code" id="pairCode">------</div>
             <img class="qr" id="pairQr" alt="配对二维码" />
           </div>
+          <div class="addr-row">
+            <select id="pairHost" title="手机能连上的网卡地址"></select>
+            <button class="ghost small" id="btnCopyUrl" title="复制地址">复制</button>
+          </div>
           <div class="url" id="pairUrl">—</div>
           <button class="primary" id="btnNewCode">生成新配对码</button>
         </section>
 
         <section class="panel">
-          <h3>已配对设备</h3>
+          <h3>
+            已配对设备
+            <button class="ghost small" id="btnRefreshDevices">刷新</button>
+          </h3>
           <ul class="devices" id="devices"></ul>
+        </section>
+
+        <section class="panel">
+          <h3>
+            连接自检
+            <button class="ghost small" id="btnDiag">开始检查</button>
+          </h3>
+          <ul class="diag" id="diagList">
+            <li class="muted small">连不上时先点这里，会逐项检查地址、防火墙、虚拟摄像头。</li>
+          </ul>
         </section>
 
         <div class="foot">
@@ -124,12 +136,13 @@
             </header>
             <p class="muted small">
               启用后，微信 / Zoom / 浏览器 / OBS 的摄像头列表里会出现
-              <b>PhoneBridge Camera</b>。首次使用需要跑一次
-              <code>vcam\install.bat</code>（管理员注册，一次即可）。
+              <b>PhoneBridge Camera</b>。首次使用点「注册驱动」（管理员授权一次）。
+              注意：Windows 自带的「相机」App 只认 Media Foundation 设备，看不到它；请用微信/Zoom/浏览器测试。
             </p>
             <div class="row">
               <button class="primary" id="btnVcamOn">启用</button>
               <button id="btnVcamOff">停止</button>
+              <button id="btnVcamInstall">注册驱动</button>
             </div>
             <p class="muted small" id="vcamHint">帧流地址：http://127.0.0.1:8789/frame.jpg</p>
           </div>
@@ -145,22 +158,10 @@
       </main>
     </div>
 
-    <div class="overlay" id="loginOverlay">
-      <div class="login-card">
-        <h2>登录 PhoneBridge</h2>
-        <p class="muted small">用 GitHub 账号授权，配对码和已配对设备都会绑定到你的账号。</p>
-        <div id="loginStep1">
-          <button class="primary wide" id="btnGithub">使用 GitHub 登录</button>
-          <button class="ghost wide" id="btnLocal">跳过登录（本地模式）</button>
-          <p class="muted small" id="oauthHint"></p>
-        </div>
-        <div id="loginStep2" hidden>
-          <p class="small">在浏览器里打开 <span id="verifyUri" class="mono"></span> 并输入：</p>
-          <div class="usercode" id="userCode">----</div>
-          <button class="ghost wide" id="btnOpenVerify">重新打开授权页面</button>
-          <p class="muted small" id="loginStatus">等待授权…</p>
-        </div>
-      </div>
+    <div class="zoombar" id="zoombar">
+      <button id="btnZoomOut" title="缩小 (Ctrl + 滚轮)">−</button>
+      <button id="btnZoomValue" title="点击恢复自动缩放"><span id="zoomValue">100%</span></button>
+      <button id="btnZoomIn" title="放大 (Ctrl + 滚轮)">+</button>
     </div>
 
     <script type="module" src="./main.ts"></script>

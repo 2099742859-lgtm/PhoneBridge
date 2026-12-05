@@ -1,14 +1,24 @@
 import type { Account } from '@phonebridge/server';
 
+export type AddressKind = 'lan' | 'virtual' | 'vpn' | 'other';
+
+export interface AddressInfo {
+  iface: string;
+  address: string;
+  kind: AddressKind;
+  score: number;
+  label: string;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
   platform: NodeJS.Platform;
   port: number;
-  hubUrl: string;
-  addresses: { iface: string; address: string; isPrivate: boolean }[];
-  oauthConfigured: boolean;
+  /** Address a phone should connect to (already the best candidate). */
   localAddress: string;
+  addresses: AddressInfo[];
+  offline: true;
 }
 
 export interface SessionInfo {
@@ -33,21 +43,10 @@ export interface PairCode {
   httpUrl: string;
   qrDataUrl: string;
   qrPayload: string;
+  /** Address the QR code and URL were built from. */
+  host: string;
+  port: number;
 }
-
-export interface DeviceFlowStart {
-  configured: boolean;
-  userCode?: string;
-  verificationUri?: string;
-  expiresIn?: number;
-  interval?: number;
-  deviceCode?: string;
-  message?: string;
-}
-
-export type DeviceFlowPoll =
-  | { status: 'pending' | 'slow_down' | 'expired' | 'denied' }
-  | { status: 'ok'; token: string; account: Account };
 
 export interface DesktopSettings {
   autoInject: boolean;
@@ -61,19 +60,37 @@ export interface DesktopSettings {
   micSinkId: string;
   /** Push the phone video into the DirectShow virtual camera. */
   virtualCam: boolean;
+  /** UI scale factor. 0 means "fit the window automatically". */
+  uiScale: number;
+  /** LAN address the user picked for pairing (empty = auto). */
+  pairHost: string;
+}
+
+export type DiagLevel = 'ok' | 'warn' | 'fail' | 'info';
+
+export interface DiagItem {
+  id: string;
+  title: string;
+  level: DiagLevel;
+  detail: string;
+  /** Optional one-click fix offered to the user. */
+  fix?: 'install-vcam' | 'open-firewall' | 'open-cable' | 'open-device-manager';
+}
+
+export interface DiagReport {
+  at: number;
+  items: DiagItem[];
 }
 
 export interface BridgeApi {
   info(): Promise<AppInfo>;
   auth: {
     session(): Promise<SessionInfo>;
-    startDeviceFlow(): Promise<DeviceFlowStart>;
-    pollDeviceFlow(deviceCode: string): Promise<DeviceFlowPoll>;
-    local(): Promise<SessionInfo>;
-    logout(): Promise<void>;
+    /** Idempotently creates/returns the local account. */
+    ensure(): Promise<SessionInfo>;
   };
   pair: {
-    code(): Promise<PairCode>;
+    code(host?: string): Promise<PairCode>;
   };
   devices: {
     list(): Promise<DeviceInfo[]>;
@@ -87,6 +104,10 @@ export interface BridgeApi {
     get(): Promise<DesktopSettings>;
     set(patch: Partial<DesktopSettings>): Promise<DesktopSettings>;
   };
+  diag: {
+    run(): Promise<DiagReport>;
+    fix(kind: NonNullable<DiagItem['fix']>): Promise<{ ok: boolean; message: string }>;
+  };
   shell: {
     open(url: string): Promise<void>;
   };
@@ -94,6 +115,8 @@ export interface BridgeApi {
     minimize(): void;
     hide(): void;
     setAlwaysOnTop(flag: boolean): void;
+    setZoom(factor: number): Promise<number>;
+    getZoom(): Promise<number>;
   };
   onHubEvent(cb: (event: { type: string; payload?: unknown }) => void): () => void;
 }

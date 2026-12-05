@@ -8,15 +8,15 @@
 | --- | --- | --- | --- |
 | GET | `/api/health` | - | 存活探测 |
 | GET | `/api/info` | - | 名称、版本、端口、本机所有局域网地址 |
-| POST | `/api/auth/device/start` | - | 启动 GitHub Device Flow，返回 `user_code` / `verification_uri` / `device_code` |
-| POST | `/api/auth/device/poll` | - | 轮询授权结果，`{deviceCode}`；成功后返回桌面端 JWT |
-| POST | `/api/auth/local` | - | 未配置 OAuth 时的本地账号，返回 JWT |
+| POST | `/api/auth/session` | - | 幂等返回本机账号与桌面端 JWT（离线，无第三方登录） |
+| POST | `/api/auth/local` | - | 同上，兼容旧版客户端的别名 |
 | GET | `/api/me` | Bearer | 当前账号 |
 | GET | `/api/pair/code` | Bearer | 生成 6 位配对码（5 分钟 TTL） |
 | POST | `/api/pair/redeem` | - | 手机用配对码换取设备令牌 |
 | GET | `/api/devices` | Bearer | 已配对设备列表 |
-| DELETE | `/api/devices/:id` | Bearer | 解除某个设备 |
-| GET | `/` | - | 手机浏览器可访问的落地页（若目录里有 `app-debug.apk` 会显示下载按钮） |
+| DELETE | `/api/devices/:id` | Bearer | 解除某个设备：标记 `revoked`、断开该设备的实时连接（4403）、从列表移除 |
+| GET | `/pair?code=xxxxxx` | - | 配对二维码的落地页，展示配对码并跳转 `phonebridge://pair` |
+| GET | `/` | - | 手机浏览器可访问的落地页（若目录里有 APK 会显示下载按钮） |
 
 JWT 为 HS256，密钥在 `store.json` 首次启动时随机生成。桌面端令牌 `role=desktop`，手机令牌 `role=phone` 且带 `did`（设备 id）。
 
