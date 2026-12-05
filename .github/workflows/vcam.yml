@@ -16,12 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up MSVC
+      - name: Set up MSVC (x64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: Build DirectShow filter
+      - name: Build DirectShow filter (x64)
         working-directory: packages/vcam
         run: |
           cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
@@ -29,22 +29,38 @@ jobs:
              /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
                    strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
 
+      - name: Set up MSVC (x86)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build DirectShow filter (x86)
+        working-directory: packages/vcam
+        run: |
+          cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
+             PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera32.dll `
+             /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
+                   strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
+
       - name: Verify exports
         working-directory: packages/vcam
         shell: cmd
         run: |
-          dumpbin /exports PhoneBridgeCamera.dll > exports.txt
-          type exports.txt
-          findstr /C:"DllGetClassObject" exports.txt || exit /b 1
-          findstr /C:"DllRegisterServer" exports.txt || exit /b 1
-          findstr /C:"DllUnregisterServer" exports.txt || exit /b 1
+          for %f in (PhoneBridgeCamera.dll PhoneBridgeCamera32.dll) do (
+            dumpbin /exports %f > "%f.txt"
+            findstr /C:"DllGetClassObject" "%f.txt" || exit /b 1
+            findstr /C:"DllRegisterServer" "%f.txt" || exit /b 1
+            findstr /C:"DllUnregisterServer" "%f.txt" || exit /b 1
+            echo %f OK
+          )
 
-      - name: Upload DLL
+      - name: Upload DLLs
         uses: actions/upload-artifact@v4
         with:
           name: phonebridge-vcam
           path: |
             packages/vcam/PhoneBridgeCamera.dll
+            packages/vcam/PhoneBridgeCamera32.dll
             packages/vcam/install.bat
             packages/vcam/uninstall.bat
           if-no-files-found: error

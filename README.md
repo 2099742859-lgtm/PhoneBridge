@@ -23,12 +23,22 @@
 
 | 想要的效果 | 做法 | 依赖 |
 | --- | --- | --- |
-| 摄像头出现在**任何软件**的设备列表 | **安装包已内置并自动注册**，直接在任何软件里选 `PhoneBridge Camera` | 无 |
+| 摄像头出现在**任何软件**的设备列表 | **安装包已内置并自动注册（64 位 + 32 位）**，直接在任何软件里选 `PhoneBridge Camera` | 无 |
 | 手机当**系统麦克风** | 应用内「连接自检」点 **一键安装虚拟声卡**，装完重启；桌面端选 `CABLE Input`，录音软件选 `CABLE Output` | VB-CABLE |
 | 手机当**扬声器** | 桌面端点「开始推送」，手机端音量可调 | 无 |
 
-> **摄像头**：DirectShow 滤镜就是一个 in-proc COM DLL，随安装包分发，安装时由 NSIS 调用系统注册工具注册，卸载时自动注销。
->
+### 摄像头兼容性（重要）
+
+虚拟摄像头是 **DirectShow** 滤镜。不同软件采集视频走的 API 不一样，所以能不能看到它取决于软件：
+
+| 软件 | 能看到 | 说明 |
+| --- | --- | --- |
+| 微信 / Zoom / OBS / Firefox / PotPlayer / ffmpeg / VLC | ✅ | 走 DirectShow |
+| Chrome / Edge | ⚠️ | 默认走 Media Foundation。地址栏打开 `chrome://flags/#enable-media-foundation-video-capture` 设为 Disabled，重启浏览器 |
+| Windows「相机」应用、设置 → 相机 | ❌ | 只读 Frame Server / Media Foundation 设备 |
+
+「相机」应用看不到是**系统限制，不是驱动问题**：让用户态虚拟摄像头进入 Frame Server 需要 `MFCreateVirtualCamera`，微软文档写明最低 Windows 11 build 22000。Windows 10 上只有签名内核驱动才能做到。
+
 > **麦克风**：Windows 不允许用户态程序凭空造音频设备，必须用签名内核驱动。这里用免费的 VB-CABLE 中转——但它的许可明确禁止被集成进别人的安装程序（"It is not allowed to integrate the VB-CABLE package in another software installation procedure without Author agreement"），所以**不能**打进我们的 setup。应用里提供一键安装：下载官方原版包 → 调起它自己的安装程序，属于「原样分发」，不违反许可。
 
 **画质**：手机端可在画面左上角切换 720p / 1080p / 2K，默认 1080p。桌面端右上角 HUD 会显示实际分辨率、码率和 RTT。

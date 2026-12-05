@@ -32,22 +32,41 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Set up MSVC
+      - name: Set up MSVC (x64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      # The virtual camera is compiled here and dropped into the installer's
-      # resources, so a single setup.exe carries the driver with it.
-      - name: Build virtual camera driver
+      # DirectShow enumerates the 32-bit or 64-bit registry view depending on the
+      # *consuming* process, so a 32-bit app only ever sees a 32-bit filter. Both
+      # architectures share one CLSID but live in separate registry views.
+      - name: Build virtual camera driver (x64)
         working-directory: packages/vcam
         run: |
           cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
              PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera.dll `
              /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
                    strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
+
+      - name: Set up MSVC (x86)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build virtual camera driver (x86)
+        working-directory: packages/vcam
+        run: |
+          cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
+             PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera32.dll `
+             /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
+                   strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
+
+      # Drop both into the installer's resources so one setup.exe carries them.
+      - name: Stage drivers
+        working-directory: packages/vcam
+        run: |
           New-Item -ItemType Directory -Force -Path ../desktop/resources/vcam | Out-Null
-          Copy-Item PhoneBridgeCamera.dll ../desktop/resources/vcam/
+          Copy-Item PhoneBridgeCamera.dll,PhoneBridgeCamera32.dll ../desktop/resources/vcam/
           Get-ChildItem ../desktop/resources/vcam
 
       - name: Install dependencies
@@ -67,14 +86,16 @@ jobs:
       - name: Package installer
         run: npm run dist -w @phonebridge/desktop
 
-      - name: Verify the driver is inside the packaged app
+      - name: Verify both driver architectures are packaged
         working-directory: packages/desktop
         shell: pwsh
         run: |
-          $dll = Get-ChildItem -Path release -Recurse -Filter PhoneBridgeCamera.dll -ErrorAction SilentlyContinue |
-                 Select-Object -First 1
-          if (-not $dll) { Write-Error "PhoneBridgeCamera.dll missing from the packaged app"; exit 1 }
-          Write-Host "driver packaged at $($dll.FullName)"
+          foreach ($name in @('PhoneBridgeCamera.dll', 'PhoneBridgeCamera32.dll')) {
+            $dll = Get-ChildItem -Path release -Recurse -Filter $name -ErrorAction SilentlyContinue |
+                   Select-Object -First 1
+            if (-not $dll) { Write-Error "$name missing from the packaged app"; exit 1 }
+            Write-Host "$name -> $($dll.FullName)"
+          }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

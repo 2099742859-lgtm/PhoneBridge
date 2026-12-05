@@ -1,6 +1,6 @@
 {
   "name": "phonebridge",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "Turn an Android phone into a wireless camera, speaker and microphone for your PC over the local network.",
   "license": "MIT",

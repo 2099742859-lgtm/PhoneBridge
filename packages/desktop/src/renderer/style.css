@@ -475,6 +475,42 @@ select:focus {
   color: var(--accent-2);
 }
 
+.compat {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+
+.compat summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  outline: none;
+}
+
+.compat summary:hover {
+  color: var(--text);
+}
+
+.compat ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.6;
+}
+
+.compat code {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 11px;
+  background: var(--panel-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  word-break: break-all;
+}
+
 .live {
   min-height: 16px;
   font-size: 12px;

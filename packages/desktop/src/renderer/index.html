@@ -135,10 +135,18 @@
               <span class="badge off" id="vcamBadge">未启用</span>
             </header>
             <p class="muted small">
-              启用后，微信 / Zoom / 浏览器 / OBS 的摄像头列表里会出现
-              <b>PhoneBridge Camera</b>。驱动已随安装包装好并自动注册，无需手动操作。
-              注意：Windows 自带的「相机」App 只认 Media Foundation 设备，看不到它；请用微信/Zoom/浏览器测试。
+              启用后，微信 / Zoom / OBS / Firefox / ffmpeg 的摄像头列表里会出现
+              <b>PhoneBridge Camera</b>。驱动已随安装包装好并自动注册（64 位 + 32 位），无需手动操作。
             </p>
+            <details class="compat">
+              <summary>哪些软件看不到？点这里</summary>
+              <ul class="muted small">
+                <li><b>Windows「相机」应用</b>：看不到。它读的是 Media Foundation / Frame Server 设备，而用户态虚拟摄像头只有 Win11 build 22000+ 才支持。这是系统限制，不是驱动问题。</li>
+                <li><b>设置 → 相机</b>：同上，不会出现在设备列表里。</li>
+                <li><b>Chrome / Edge</b>：默认走 Media Foundation，看不到。在地址栏打开 <code>chrome://flags/#enable-media-foundation-video-capture</code> 设为 Disabled，重启浏览器即可回退到 DirectShow。</li>
+                <li><b>可以正常用</b>：微信、Zoom、OBS、Firefox、PotPlayer、ffmpeg、VLC。</li>
+              </ul>
+            </details>
             <div class="row">
               <button class="primary" id="btnVcamOn">启用</button>
               <button id="btnVcamOff">停止</button>

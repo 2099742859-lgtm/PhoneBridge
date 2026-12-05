@@ -45,14 +45,19 @@ async function runElevated(file: string, args: string[]): Promise<boolean> {
   }
 }
 
-function findVcamDll(): string {
-  const candidates = [
-    path.join(process.resourcesPath ?? '', 'vcam', 'PhoneBridgeCamera.dll'),
-    path.join(process.resourcesPath ?? '', 'PhoneBridgeCamera.dll'),
-    path.join(process.cwd(), 'packages', 'vcam', 'PhoneBridgeCamera.dll'),
-    path.join(process.cwd(), 'vcam', 'PhoneBridgeCamera.dll'),
+/**
+ * Both architectures are shipped: DirectShow enumerates the 32-bit or 64-bit
+ * registry view based on the bitness of the consuming process.
+ */
+function findVcamDlls(): { x64: string; x86: string } {
+  const roots = [
+    path.join(process.resourcesPath ?? '', 'vcam'),
+    process.resourcesPath ?? '',
+    path.join(process.cwd(), 'packages', 'vcam'),
+    path.join(process.cwd(), 'vcam'),
   ];
-  return candidates.find((p) => p && fs.existsSync(p)) ?? '';
+  const pick = (name: string) => roots.map((dir) => path.join(dir, name)).find((p) => p && fs.existsSync(p)) ?? '';
+  return { x64: pick('PhoneBridgeCamera.dll'), x86: pick('PhoneBridgeCamera32.dll') };
 }
 
 /**
@@ -244,25 +249,73 @@ export function registerIpc(deps: Deps): void {
     if (process.platform !== 'win32') {
       return { id: 'vcam', title: '虚拟摄像头', level: 'info', detail: '仅 Windows 支持' };
     }
-    let registered = false;
-    try {
-      await run('reg', ['query', `HKCR\\CLSID\\${VCAM_CLSID}\\InprocServer32`, '/ve']);
-      registered = true;
-    } catch {
-      registered = false;
+    const registered64 = await hasClsidRegistered('HKCR', VCAM_CLSID);
+    const registered32 = await hasClsidRegistered('HKCR\\Wow6432Node', VCAM_CLSID);
+    const dlls = findVcamDlls();
+    const anyDll = dlls.x64 || dlls.x86;
+
+    if (registered64 && registered32) {
+      return {
+        id: 'vcam',
+        title: '虚拟摄像头',
+        level: 'ok',
+        detail: 'PhoneBridge Camera 已注册（64 位 + 32 位），微信 / Zoom / OBS / Firefox 可见',
+      };
     }
-    const dll = findVcamDll();
-    if (registered) {
-      return { id: 'vcam', title: '虚拟摄像头', level: 'ok', detail: 'PhoneBridge Camera 已注册' };
+    if (registered64 || registered32) {
+      return {
+        id: 'vcam',
+        title: '虚拟摄像头',
+        level: 'warn',
+        detail: `只注册了${registered64 ? ' 64 位' : ' 32 位'}版本，${registered64 ? '32' : '64'} 位软件看不到。点右侧按钮补齐。`,
+        fix: anyDll ? 'install-vcam' : undefined,
+      };
     }
     return {
       id: 'vcam',
       title: '虚拟摄像头',
-      level: dll ? 'warn' : 'fail',
-      detail: dll
+      level: anyDll ? 'warn' : 'fail',
+      detail: anyDll
         ? '驱动文件在，但还没注册到系统。点右侧按钮注册（需要一次管理员授权）。'
-        : '没有找到 PhoneBridgeCamera.dll。请下载 PhoneBridge-vcam 压缩包，解压后把 PhoneBridgeCamera.dll 放到程序目录，或直接运行里面的 install.bat。',
-      fix: dll ? 'install-vcam' : undefined,
+        : '没有找到 PhoneBridgeCamera.dll。请重新运行安装包，或从 Release 重新下载 setup。',
+      fix: anyDll ? 'install-vcam' : undefined,
+    };
+  }
+
+  async function hasClsidRegistered(root: string, clsid: string): Promise<boolean> {
+    try {
+      await run('reg', ['query', `${root}\\CLSID\\${clsid}\\InprocServer32`, '/ve']);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Whether the built-in "相机" app can ever see a user-mode virtual camera.
+   * It reads Frame Server / Media Foundation devices, and the API to register a
+   * user-mode one (MFCreateVirtualCamera) needs Windows 11 build 22000+.
+   */
+  function checkCameraAppSupport(): DiagItem {
+    if (process.platform !== 'win32') {
+      return { id: 'camera-app', title: '系统「相机」应用', level: 'info', detail: '仅 Windows' };
+    }
+    const build = Number(os.release().split('.')[2] ?? 0);
+    if (build >= 22000) {
+      return {
+        id: 'camera-app',
+        title: '系统「相机」应用',
+        level: 'info',
+        detail: '当前系统是 Windows 11，但本版本尚未提供 Media Foundation 虚拟摄像头，所以「相机」应用里暂时看不到；请用微信 / Zoom / OBS。',
+      };
+    }
+    return {
+      id: 'camera-app',
+      title: '系统「相机」应用',
+      level: 'info',
+      detail:
+        'Windows 10 无法让用户态虚拟摄像头出现在「相机」应用和设置页——那需要 Media Foundation 虚拟摄像头，微软要求 Windows 11 build 22000+。' +
+        '这不是驱动没装好。请用微信 / Zoom / OBS / Firefox 验证（它们走 DirectShow）。',
     };
   }
 
@@ -319,6 +372,7 @@ export function registerIpc(deps: Deps): void {
     items.push(await checkHub());
     items.push(await checkFirewall());
     items.push(await checkVcam());
+    items.push(checkCameraAppSupport());
     items.push(await checkVcamStream());
     return { at: Date.now(), items };
   });
@@ -343,13 +397,19 @@ export function registerIpc(deps: Deps): void {
       };
     }
     if (kind === 'install-vcam') {
-      const dll = findVcamDll();
-      if (!dll) return { ok: false, message: '没有找到 PhoneBridgeCamera.dll' };
-      const ok = await runElevated('regsvr32', ['/s', dll]);
-      return {
-        ok,
-        message: ok ? '虚拟摄像头已注册，重开微信/Zoom 即可看到 PhoneBridge Camera' : '注册失败或取消了授权',
-      };
+      const dlls = findVcamDlls();
+      if (!dlls.x64 && !dlls.x86) return { ok: false, message: '没有找到 PhoneBridgeCamera.dll' };
+      const done: string[] = [];
+      // 64-bit view first, then the 32-bit view through the WOW64 stub.
+      if (dlls.x64 && (await runElevated('regsvr32', ['/s', dlls.x64]))) done.push('64 位');
+      if (dlls.x86) {
+        const wow = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'SysWOW64', 'regsvr32.exe');
+        const exe = fs.existsSync(wow) ? wow : 'regsvr32';
+        if (await runElevated(exe, ['/s', dlls.x86])) done.push('32 位');
+      }
+      return done.length
+        ? { ok: true, message: `虚拟摄像头已注册（${done.join(' + ')}），重开微信/Zoom 即可看到 PhoneBridge Camera` }
+        : { ok: false, message: '注册失败或取消了授权' };
     }
     if (kind === 'install-cable') {
       return installVbCable();
