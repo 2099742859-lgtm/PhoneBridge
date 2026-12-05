@@ -1,6 +1,13 @@
 # PhoneBridge
 
+[![CI](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/ci.yml)
+[![Android APK](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/android.yml/badge.svg)](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/android.yml)
+[![Desktop app](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/desktop.yml/badge.svg)](https://github.com/2099742859-lgtm/PhoneBridge/actions/workflows/desktop.yml)
+
 把 Android 手机变成电脑的**无线摄像头、扬声器和麦克风**——全部走同一个局域网，不经过任何服务器。
+
+> **直接下载**：<https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>
+> 里面有 Windows 安装包 / 便携版、macOS dmg、Linux AppImage/deb，以及手机 APK。
 
 - **手机摄像头 → 电脑**：前摄 / 后摄随时切换，支持手电筒、镜像、截图、全屏
 - **电脑声音 → 手机扬声器**：Windows 系统回环捕获（WASAPI loopback），手机当无线音箱用
@@ -81,16 +88,19 @@ npm run dist         # 当前平台
 
 ### 2. 手机端
 
-**方式 A：GitHub Actions 编译（推荐）**
+**方式 A：下载现成的 APK（最省事）**
 
-推送到 GitHub 后，进入 `Actions → Android APK → 最新一次运行 → Artifacts`，下载 `phonebridge-debug-apk`，安装到手机即可。
+打开 <https://github.com/2099742859-lgtm/PhoneBridge/releases/latest>，下载 `app-debug.apk` 装到手机。
 
-**方式 B：本地编译**
+**方式 B：GitHub Actions 编译**
+
+进入 `Actions → Android APK → 最新一次运行 → Artifacts`，下载 `phonebridge-debug-apk`。
+
+**方式 C：本地编译**
 
 ```bash
 cd packages/android
-gradle wrapper --gradle-version 8.9   # 首次生成 gradlew
-./gradlew assembleDebug
+./gradlew assembleDebug        # wrapper 已提交进仓库，无需再生成
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -167,6 +177,12 @@ git remote -v
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+`release.yml` 会把三平台安装包和 APK 汇总到 GitHub Release，用户可以直接下载。
+
+> CI 踩过的两个坑，已在工作流里修掉，备忘：
+> 1. `android-actions/setup-android@v3` 会执行 `sdkmanager tools`，新版 cmdline-tools 已删除该包 → 改用 runner 预装 SDK
+> 2. `gradle wrapper` 会解析 AGP 全量插件类路径，共享 runner 的出口 IP 常被 Maven Central 限流 429 → wrapper 改为提交进仓库
 
 **可选：Android 签名**。在仓库 `Settings → Secrets` 里配置
 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
