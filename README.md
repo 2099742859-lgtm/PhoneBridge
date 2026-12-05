@@ -10,10 +10,25 @@
 > 里面有 Windows 安装包 / 便携版、macOS dmg、Linux AppImage/deb，以及手机 APK。
 
 - **手机摄像头 → 电脑**：前摄 / 后摄随时切换，支持手电筒、镜像、截图、全屏
+- **手机 = 电脑的真·摄像头**：内置 DirectShow 虚拟摄像头，微信 / Zoom / 浏览器 / OBS 的设备列表里直接选 `PhoneBridge Camera`
+- **手机 = 电脑的真·麦克风**：经 VB-CABLE 虚拟声卡中转，任何软件都能把手机当麦克风录音
 - **电脑声音 → 手机扬声器**：Windows 系统回环捕获（WASAPI loopback），手机当无线音箱用
 - **手机语音 → 电脑输入**：手机端连续听写，识别结果实时打到电脑当前焦点窗口
 - **局域网直连**：WebRTC 点对点，mDNS 自动发现 + 6 位配对码 / 扫码配对
 - **GitHub OAuth 登录**：桌面端用 GitHub Device Flow 授权，配对码与设备绑定到账号
+
+## 让电脑把手机当硬件用
+
+| 想要的效果 | 做法 | 依赖 |
+| --- | --- | --- |
+| 摄像头出现在**任何软件**的设备列表 | 下载 `PhoneBridge-vcam-*.zip`，解压后右键 `install.bat` → 以管理员身份运行（一次性注册），之后在软件里选 `PhoneBridge Camera` | 无 |
+| 手机当**系统麦克风** | 装免费的 [VB-CABLE](https://vb-audio.com/Cable/)，桌面端点「手机麦克风 → 电脑」，选 `CABLE Input`；录音软件里选 `CABLE Output` | VB-CABLE |
+| 手机当**扬声器** | 桌面端点「开始推送」，手机端音量可调 | 无 |
+
+> 为什么麦克风要绕一圈：Windows 不允许用户态程序凭空造音频设备，那需要签名内核驱动（EV 证书 + 微软认证）。虚拟声卡中转是唯一不需要我们发驱动的做法。
+> 摄像头则没这个问题——DirectShow 滤镜就是普通的 in-proc COM DLL，一次 `regsvr32` 即可。
+
+**画质**：手机端可在画面左上角切换 720p / 1080p / 2K，默认 1080p。桌面端右上角 HUD 会显示实际分辨率、码率和 RTT。
 
 ---
 
@@ -171,6 +186,7 @@ git remote -v
 | `ci.yml` | push / PR | 类型检查 + 中枢 20 项端到端测试 |
 | `desktop.yml` | push / PR | Windows `.exe`、macOS `.dmg`、Linux `.AppImage/.deb` |
 | `android.yml` | push / PR | `app-debug.apk` / `app-release.apk` |
+| `vcam.yml` | push / PR（改动 `packages/vcam`） | Windows 虚拟摄像头 DLL |
 | `release.yml` | 打 tag `v1.0.0` | 汇总所有产物到 GitHub Release |
 
 发布一个版本：

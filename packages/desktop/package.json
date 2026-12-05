@@ -1,6 +1,6 @@
 {
   "name": "@phonebridge/desktop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "PhoneBridge desktop app — receive phone camera, send system audio, inject dictation.",
   "author": "PhoneBridge contributors",

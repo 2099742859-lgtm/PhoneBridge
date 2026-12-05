@@ -96,9 +96,45 @@ jobs:
           path: packages/android/app/build/outputs/apk/release/PhoneBridge-*.apk
           if-no-files-found: error
 
+  vcam:
+    name: Virtual camera (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build DirectShow filter
+        working-directory: packages/vcam
+        run: |
+          cl /nologo /LD /O2 /EHsc /W3 /DUNICODE /D_UNICODE `
+             PhoneBridgeCamera.cpp /Fe:PhoneBridgeCamera.dll `
+             /link /DEF:PhoneBridgeCamera.def ole32.lib oleaut32.lib uuid.lib `
+                   strmiids.lib winhttp.lib windowscodecs.lib shlwapi.lib advapi32.lib
+      - name: Verify exports
+        working-directory: packages/vcam
+        shell: cmd
+        run: |
+          dumpbin /exports PhoneBridgeCamera.dll > exports.txt
+          findstr /C:"DllGetClassObject" exports.txt || exit /b 1
+          findstr /C:"DllRegisterServer" exports.txt || exit /b 1
+      - name: Package
+        working-directory: packages/vcam
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path ../../package.json -Pattern '"version":\s*"([^"]+)"').Matches[0].Groups[1].Value
+          Compress-Archive -Path PhoneBridgeCamera.dll, install.bat, uninstall.bat `
+                           -DestinationPath "PhoneBridge-vcam-$v-win-x64.zip" -Force
+          Get-ChildItem "PhoneBridge-vcam-*.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcam
+          path: packages/vcam/PhoneBridge-vcam-*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: [desktop, android]
+    needs: [desktop, android, vcam]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
